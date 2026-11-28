@@ -1,0 +1,65 @@
+# Ask for this site's new commit to go live (GitHub lockdown, 2026-11-27; makopulse-rmm docs/site-releases.md).
+#
+# Nothing here can publish. This job holds NO secret: it proves to MakoPulse RMM,
+# with GitHub's own OIDC token, that it is this repository's master branch, and asks
+# for this exact commit to be put on Russell's and Steven's phones. Only a Face ID
+# approval makes the AWS helper (the one place holding the Vercel tokens) release it.
+#
+# It queues first, waits a minute so a burst of merges becomes ONE phone request,
+# then asks for the list. If the approval is declined or not answered in 2 hours,
+# re-run this workflow to ask again.
+
+name: Release request
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: release-request
+  cancel-in-progress: false
+
+jobs:
+  ask:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Queue this commit and put the release list on the approvers' phones
+        env:
+          RMM: https://rmm.makopulse.com
+          MESSAGE: ${{ github.event.head_commit.message }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          oidc() {
+            curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=makopulse-rmm" | jq -r .value
+          }
+          call() { # call <path> [json]: prints the answer, fails on an HTTP error
+            local data='{}'
+            if [ $# -gt 1 ]; then data="$2"; fi
+            local rc=0
+            curl -sS --fail-with-body --retry 3 --retry-delay 5 --retry-all-errors -X POST "$RMM$1" \
+              -H "Authorization: Bearer $(oidc)" -H "Content-Type: application/json" -d "$data" || rc=$?
+            echo
+            return $rc   # curl's own result, never the echo's
+          }
+          SUMMARY="${MESSAGE%%$'\n'*}"
+          body=$(jq -n --arg sha "$GITHUB_SHA" --arg summary "$SUMMARY" --arg runUrl "$RUN_URL" '{sha: $sha, summary: $summary, runUrl: $runUrl}')
+          echo "Queuing ${GITHUB_SHA:0:7}: $SUMMARY"
+          if ! out=$(call /api/releases/request "$body"); then
+            echo "$out"
+            # A late run behind a newer commit is turned away on purpose: not a failure.
+            if echo "$out" | grep -q "from a newer workflow run queued"; then exit 0; fi
+            exit 1
+          fi
+          echo "$out"
+          sleep 75
+          echo "Asking for the release list to go on the phones:"
+          call /api/releases/ask
+          echo "Nothing goes live until it is approved with Face ID in the MakoPulse app."
