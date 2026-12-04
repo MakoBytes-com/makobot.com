@@ -1,13 +1,12 @@
 /**
- * Whether the support chat can actually answer, kept where the owner and the
- * fleet dashboard can see it.
+ * Whether the support chat can actually answer, kept where the owner can see it.
  *
  * Added 2026-10-13. The chat's AI provider account had been closed and the
- * chat failed every question for weeks, while /api/master/errors reported a
- * clean zero, because a failed answer was only ever a console line. Now a
- * failure is recorded in site_settings, emails ALERT_EMAIL (at most once every
- * six hours while it lasts), and shows as an open error on the dashboard until
- * an answer goes through again.
+ * chat failed every question for weeks, because a failed answer was only ever
+ * a console line. Now a failure is recorded in site_settings and emails
+ * ALERT_EMAIL (at most once every six hours while it lasts) until an answer
+ * goes through again. (The old portal's /api/master/errors feed that also read
+ * this was retired 2026-12-04 with the rest of the master-token routes.)
  *
  * Nothing here may break the chat: every function swallows its own errors.
  *
