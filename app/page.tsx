@@ -17,7 +17,7 @@ import {
   Nav,
   Footer,
 } from "./components";
-import NotifySignup from "./notify-signup";
+import RequestInvite from "./request-invite";
 import { OFFLINE_BADGE, OFFLINE_HEADING, OFFLINE_BODY } from "@/lib/offline";
 
 /* VERSIONED FILENAMES for everything under /images and /videos. They are served
@@ -104,7 +104,7 @@ export default async function Home() {
                 href="#download"
                 className="inline-flex items-center justify-center whitespace-nowrap px-6 py-4 rounded-lg bg-[#0061aa] hover:bg-[#004d88] text-white font-semibold text-base transition-colors"
               >
-                Get notified when it&apos;s back
+                Request an invitation
               </a>
               <a
                 href="#features"
@@ -369,7 +369,7 @@ export default async function Home() {
           </p>
 
           <div className="flex justify-center">
-            <NotifySignup source="download" size="lg" />
+            <RequestInvite size="lg" />
           </div>
 
           <div className="mt-8 flex flex-wrap justify-center gap-3">

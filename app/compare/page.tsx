@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { Logo, Nav, Footer, SectionHeading, FeatureCard } from "../components";
+import RequestInvite from "../request-invite";
 
 export const metadata: Metadata = {
   title: "How MakoBot Compares — vs. Built-in AI Memory, Cloud Assistants, and Server Agents",
@@ -246,17 +246,14 @@ export default function ComparePage() {
       <section className="px-6 py-20">
         <div className="max-w-3xl mx-auto text-center">
           <h2 className="text-3xl sm:text-4xl font-bold mb-4">
-            Want to know when it&apos;s back?
+            Want to try MakoBot?
           </h2>
           <p className="text-[#555555] text-base mb-8">
-            MakoBot has been taken offline while the team works on the next release. Drop your email address so we can let you know when it returns.
+            MakoBot is currently an invite-only service. Send us a quick email describing how you plan to use it, and we will send you a unique download link in response.
           </p>
-          <Link
-            href="/#download"
-            className="inline-flex items-center justify-center px-8 py-4 rounded-lg bg-[#0061aa] hover:bg-[#004d88] text-white font-semibold text-lg transition-colors"
-          >
-            Get notified
-          </Link>
+          <div className="flex justify-center">
+            <RequestInvite size="lg" />
+          </div>
         </div>
       </section>
 

@@ -3,12 +3,12 @@
 import Link from "next/link";
 import { useSession, signIn } from "next-auth/react";
 import { Logo } from "../components";
-import NotifySignup from "../notify-signup";
+import RequestInvite from "../request-invite";
 import { OFFLINE_HEADING, OFFLINE_BODY } from "@/lib/offline";
 
 /**
- * MakoBot is offline (lib/offline.ts, 2026-11-01): no keys are handed out and
- * nothing downloads, so this page is the waitlist signup. It must still offer
+ * MakoBot is by invitation only (lib/offline.ts): no keys are handed out here and
+ * nothing downloads, so this page asks for an invitation by email. It must still offer
  * sign-in, because it is NextAuth's sign-in page (lib/auth.ts) and the only
  * way into /admin. The key-and-download flow it used to carry is in git
  * history (before this commit) for the relaunch.
@@ -32,7 +32,7 @@ export default function GetKeyPage() {
       <p className="text-[#555555] text-center max-w-md mb-10 leading-relaxed">{OFFLINE_BODY}</p>
 
       <div className="bg-[#f8f9fb] rounded-xl p-8 border border-[#dbdbdb] w-full max-w-lg flex justify-center">
-        <NotifySignup source="get-key" />
+        <RequestInvite />
       </div>
 
       {status !== "loading" && (

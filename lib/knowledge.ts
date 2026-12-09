@@ -12,10 +12,10 @@ import { MAKOBOT_BUILD, MAKOBOT_VERSION } from "./version";
 const versionLineFor = (build: string) =>
   `Last release: version ${MAKOBOT_VERSION.replace(/\.0$/, "")}, build ${build}.`;
 
-// Offline since 2026-11-01 (lib/offline.ts). Said up front so neither an AI
+// By invitation only since 2026-12-09 (lib/offline.ts). Said up front so neither an AI
 // crawler nor the support chat sends anyone looking for a download.
 const AVAILABILITY_LINE =
-  "Availability: MakoBot is currently offline and cannot be downloaded from makobot.com or the Microsoft Store while we build the next release. Enter your email address at https://makobot.com/get-key to be notified when it returns.";
+  "Availability: MakoBot operates on an invitation-only basis. You will not find a public download or the app in the Microsoft Store. If you want to request access, send an email to support@makobot.com. Every person who is invited receives a unique link for their own download.";
 
 export function llmsShortText(build: string = MAKOBOT_BUILD): string {
   const versionLine = versionLineFor(build);
@@ -112,7 +112,7 @@ Files, mailbox passwords and voice recordings stay on the user's computer. Text 
 ## Distribution
 
 - Website hosting: Vercel. DNS: Cloudflare.
-- Availability: offline. There is no download and no Microsoft Store listing at the moment. Anyone interested can leave an email at https://makobot.com/get-key to hear when the next release is out.
+- Availability: Access is limited to those who receive a direct invite. You will not find the app on the Microsoft Store or available for public download. If you are interested, send an email to support@makobot.com to request an invitation.
 - Contact and support: https://makobot.com/contact, or support@makobot.com.
 - Product line: MakoBot and PixelCopy ship under the MakoBytes brand of Mako Logics LLC.
 
@@ -136,13 +136,13 @@ If anything in this document conflicts with the live site, the live site is auth
 export const SUPPORT_FACTS = `
 ## Getting it and installing it
 
-- Getting the app: MakoBot is offline for now. It cannot be downloaded from makobot.com and it is no longer on the Microsoft Store while the next release is built, and no new license keys are being issued. Anyone who wants it can leave an email at https://makobot.com/get-key and will get one email when it is back. There is no date yet; do not promise one.
+- Getting the app: MakoBot operates on an invitation-only basis. You will not find it available for download at makobot.com, nor is it listed on the Microsoft Store. If you are interested in gaining access, send an email to support@makobot.com explaining how you plan to use the tool. Upon invitation, we provide a unique download link for each user. There is no public release date; do not promise one.
 - The license key is free and does not expire. It is entered once, inside the app, when it first asks. The same key works on more than one of the user's own computers.
 - Requirements: Windows 10 or 11, 64-bit. An internet connection for Claude. An Anthropic API key with credit on its account, which the user creates at https://console.anthropic.com/settings/keys (credit is added under Billing there). Anthropic bills that account for what MakoBot uses. A Claude Pro or Max plan does not include API use, so it cannot stand in for a key. MakoBot does not sell, resell or include a key.
 - Connecting the brain: paste the key on the welcome screen the first time MakoBot opens, or later in Settings, then Brain. MakoBot sends Anthropic a one-word test message with it before saving, and stores it encrypted with Windows data protection. Until a key is added the app opens and shows its screens but cannot answer.
 - If you want the second opinion to run on your own ChatGPT Plus or Pro subscription rather than an OpenAI API key, you can use Sign in with ChatGPT. Find the option under Settings, Brain and click Continue with ChatGPT to activate it. Keep in mind that this setup does not swap out your Anthropic API key, which MakoBot still requires to generate its own answers.
 - "It says it needs an API key" or "out of credit": the key is missing, was copied incompletely, or its Anthropic account has no credit. Check Billing at console.anthropic.com, then paste the key again in Settings, Brain.
-- Updates: while MakoBot is offline no updates are being published, so a copy that is already installed stays on the build it has. When updates resume, the app downloads each one, checks its digital signature (it must be signed by Mako Logics LLC), and only then runs it. The build number is shown at the bottom of the app's Settings.
+- Updates: no public updates are being published right now, so a copy that is already installed stays on the build it has. When updates resume, the app downloads each one, checks its digital signature (it must be signed by Mako Logics LLC), and only then runs it. The build number is shown at the bottom of the app's Settings.
 - Quitting: MakoBot keeps running in the background when its window is closed. To exit fully, right-click its icon in the Windows system tray (bottom right, near the clock) and choose Quit. It never shuts itself down.
 - Uninstalling: Windows Settings, Apps, Installed apps, MakoBot, Uninstall. The memory folder is left in place on purpose so nothing is lost; the user can delete it by hand if they want it gone.
 
@@ -172,7 +172,7 @@ export const SUPPORT_FACTS = `
 
 ## Microsoft Store
 
-- MakoBot has been taken off the Microsoft Store for now. A copy someone installed from the Store earlier keeps working and keeps its files in the same places as the direct download; it gets no new updates while the product is offline.
+- MakoBot has been taken off the Microsoft Store for now. A copy someone installed from the Store earlier keeps working and keeps its files in the same places as the direct download; it gets no new updates from the Store.
 `;
 
 /** The block the support chat reads. */

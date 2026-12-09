@@ -204,9 +204,13 @@ export default function PrivacyPage() {
               share any of this.
             </p>
             <p className="mt-3">
-              MakoBot is offline for now. If you ask to be told when it is back, we keep the email address you give us, the part of the site you
-              signed up from, the first three parts of your IP address and the time, in our own database. We use it to send you one email when the
-              next release is out and for nothing else. Ask us at support@makobot.com and we will take you off the list.
+              MakoBot is by invitation only. If you email support@makobot.com to ask for an invitation, we keep your email and our reply so we can
+              answer you and, if you are invited, send your personal download link. We use them for nothing else.
+            </p>
+            <p className="mt-3">
+              Earlier, while MakoBot was offline, people could ask to be told when it was back. For anyone who did, we keep the email address they
+              gave us, the part of the site they signed up from, the first three parts of their IP address and the time, in our own database. We use
+              it only to tell them about MakoBot&apos;s availability. Ask us at support@makobot.com and we will take you off the list.
             </p>
             <p className="mt-3">
               In short, the categories we hold are: identifiers (name, email address, profile picture, license key, IP address), internet activity on
