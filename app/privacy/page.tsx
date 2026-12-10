@@ -156,8 +156,8 @@ export default function PrivacyPage() {
               chat&apos;s project folder; what it reads goes to OpenAI under your ChatGPT plan. It starts only after the same one-time consent, it
               never commits, pushes or sends anything, and every file it changes is shown to you with an Undo. When an audit asks ChatGPT for a
               second opinion, Codex reads the project the same way but cannot change anything. If you
-              ask for an image or a video, the prompt goes to the picture or video
-              generation service you connected, with your own key, along with any picture you give it to work from. When you save or test a key, MakoBot sends
+              ask for an image or a video, the prompt goes to fal.ai, the picture and video generation service, under your own fal.ai key, along
+              with any picture you give it to work from, and what fal.ai makes is downloaded to your computer. When you save or test a key, MakoBot sends
               that provider a one-word test question (or, for Brave Search, a one-word search) to check the key works; nothing of yours goes with it.
               When you add a mailbox, MakoBot signs in to its sending server to check replies will work, and sends nothing. If you turn on sync between your computers,
               encrypted packets are written to a folder or a database of your own that you choose; the passphrase never leaves your machine, so your
