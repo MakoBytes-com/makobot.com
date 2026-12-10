@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAppVersionStatus, getLatestApprovedAppVersion, ensureAppVersionsTable } from "@/lib/db";
+import { getAppVersionStatus, ensureAppVersionsTable } from "@/lib/db";
+import { latestPublicVersion } from "@/lib/build";
 
 // Public, lightweight, cacheable endpoint MakoBot pings on startup + hourly.
 //
@@ -23,12 +24,16 @@ export async function GET(request: NextRequest) {
   const version = (searchParams.get("version") || "").trim();
 
   let row: Awaited<ReturnType<typeof getAppVersionStatus>> | null = null;
-  let latest: Awaited<ReturnType<typeof getLatestApprovedAppVersion>> | null = null;
+  // "latest" is the newest PUBLIC build approved at /admin/invites. It is never
+  // read from app_versions: private builds register there too (so the kill
+  // switch can reach them), and this endpoint is public — it must not
+  // advertise a private build. (2026-12-09: it said 3.0.0.465, a private one.)
+  let latest: string | null = null;
   try {
     // Ensure table exists on first request (idempotent — fast NOOP after first run).
     await ensureAppVersionsTable();
     if (version) row = await getAppVersionStatus(version);
-    latest = await getLatestApprovedAppVersion();
+    latest = await latestPublicVersion();
   } catch {
     // DB error — say so, rather than claiming "ok". An outage must not lock
     // anyone out, and it doesn't: the app treats "error" (and any word it does
@@ -51,7 +56,7 @@ export async function GET(request: NextRequest) {
     currentVersion: version || null,
     status: row?.status ?? "unknown",
     message: row?.message ?? null,
-    latestVersion: latest?.version ?? null,
+    latestVersion: latest,
     downloadUrl: "https://www.makobot.com/api/download",
   });
 }
