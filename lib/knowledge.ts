@@ -21,7 +21,7 @@ export function llmsShortText(build: string = MAKOBOT_BUILD): string {
   const versionLine = versionLineFor(build);
   return `# MakoBot — a personal AI assistant that lives on your Windows PC and never forgets
 
-> MakoBot is a free Windows desktop application from Mako Logics LLC. It runs a Claude-powered assistant on the user's own machine. It scans messages in Outlook, Gmail, iCloud and Yahoo to separate real mail from fakes by checking the sender's authentication records. The tool also manages the user's Microsoft calendar and to-do list. Audio stays on the device because it uses a local speech model for listening, and the system replies in a natural voice. It remembers everything: one brain file across all of the user's work, a context file per project, every conversation saved in full, Claude Code sessions saved as transcripts, commits recorded as they happen, and ChatGPT, Claude.ai and Gemini chats captured by a browser extension. Memory is searchable by words or by meaning, entirely on the machine, backed up nightly, and can be synced encrypted across the user's own computers. It is the front door for Claude Code: every project the user adds gets its memory tools automatically, and any MCP client can use them. Every send, reply, forward and delete waits for the user's approval, and no setting can turn that off. Mailbox passwords are sealed with Windows data protection, secrets are scrubbed before anything is written, and updates run only when signed by Mako Logics LLC. The app never shuts itself down and runs a daily self-check that reports facts. Its brain is Claude, on the user's own Anthropic API key, which Anthropic bills for what it uses. There is no subscription. ${versionLine}
+> MakoBot is a free Windows desktop application from Mako Logics LLC. It runs a Claude-powered assistant on the user's own machine. It scans messages in Outlook, Gmail, iCloud and Yahoo to separate real mail from fakes by checking the sender's authentication records. The tool also manages the user's Microsoft calendar and to-do list. Audio stays on the device because it uses a local speech model for listening, and the system replies in a natural voice. It remembers everything: one brain file across all of the user's work, a context file per project, every conversation saved in full, Claude Code sessions saved as transcripts, commits recorded as they happen, and ChatGPT, Claude.ai and Gemini chats captured by a browser extension. Memory is searchable by words or by meaning, entirely on the machine, and backed up nightly. It is the front door for Claude Code: every project the user adds gets its memory tools automatically, and any MCP client can use them. Every send, reply, forward and delete waits for the user's approval, and no setting can turn that off. Mailbox passwords are sealed with Windows data protection, secrets are scrubbed before anything is written, and updates run only when signed by Mako Logics LLC. The app never shuts itself down and runs a daily self-check that reports facts. Its brain is Claude, on the user's own Anthropic API key, which Anthropic bills for what it uses. There is no subscription. ${versionLine}
 
 ${AVAILABILITY_LINE}
 
@@ -29,7 +29,7 @@ ${AVAILABILITY_LINE}
 
 - Home: https://makobot.com
 - How it compares: https://makobot.com/compare
-- Get notified when it is back: https://makobot.com/get-key
+- Request an invitation: email support@makobot.com (details at https://makobot.com/get-key)
 - Contact and support: https://makobot.com/contact
 - Privacy: https://makobot.com/privacy
 - Terms: https://makobot.com/terms
@@ -72,7 +72,7 @@ ${AVAILABILITY_LINE}
 - A few minutes after a chat goes quiet, a locked-down copy of MakoBot rereads it with memory tools only and saves at most two short notes.
 - Roughly once a day it rereads its own notes for contradictions, repeated patterns and unanswered questions, and appends what it noticed.
 - Search by words, or by meaning using a small embedding model that runs on the machine.
-- A backup every night, dated archives when a file gets large, and an optional encrypted sync of the memory tree across the user's own computers through a folder they already sync. Sync can only add, so a new machine can never wipe an established memory.
+- A backup every night, and dated archives when a file gets large.
 
 ## The front door for Claude Code
 
@@ -151,7 +151,7 @@ export const SUPPORT_FACTS = `
 - Memory (the brain file, project context files, transcripts): the MakoBot\\Memory folder inside the user's Local AppData folder (paste %LOCALAPPDATA%\\MakoBot\\Memory into the File Explorer address bar).
 - Nightly backups: the MakoBot\\Backups folder inside Local AppData (paste %LOCALAPPDATA%\\MakoBot\\Backups into File Explorer), unless the user chose another folder in Settings. They are plain files unless a backup passphrase is set.
 - Settings and the app log: the MakoBot folder inside Roaming AppData (paste %APPDATA%\\MakoBot into File Explorer). The log file is makobot-shell.log. When something goes wrong, the last lines of that file usually say what.
-- Nothing is stored on a Mako Logics server. If the user moves to a new computer they copy the Memory folder, or turn on sync between the two machines.
+- Nothing is stored on a Mako Logics server. If the user moves to a new computer they copy the Memory folder across.
 
 ## Email accounts
 
