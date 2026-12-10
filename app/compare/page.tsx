@@ -144,32 +144,33 @@ export default function ComparePage() {
                     <th className="text-center py-4 px-3 font-semibold text-[#0061aa]">MakoBot</th>
                     <th className="text-center py-4 px-3 font-semibold">ChatGPT / Gemini<br />desktop</th>
                     <th className="text-center py-4 px-3 font-semibold">Microsoft<br />Copilot</th>
+                    <th className="text-center py-4 px-3 font-semibold">Grok Bot<br />(xAI)</th>
                     <th className="text-center py-4 px-3 font-semibold">Server agents<br />(Hermes, OpenClaw)</th>
-                    <th className="text-center py-4 px-3 font-semibold">Memory tools<br />(OpenMemory, Pieces)</th>
+                    <th className="text-center py-4 px-3 font-semibold">Memory tools<br />(Mem0, Pieces)</th>
                   </tr>
                 </thead>
                 <tbody>
-                  <Row feature="Runs on your own PC, memory stored as files on your disk" cells={[true, false, false, "on your server", "partly"]} />
-                  <Row feature="Watches your inbox across Outlook, Gmail, iCloud and Yahoo" cells={[true, false, "Outlook only", "with setup", false]} />
-                  <Row feature="Tells forged mail from genuine mail using the sender's own authentication records" cells={[true, false, false, false, false]} />
-                  <Row feature="Every send, reply, forward and delete waits for your approval, and no setting can turn that off" cells={[true, "n/a", "n/a", "configurable", "n/a"]} />
-                  <Row feature="Calendar and to-do list inside the app" cells={[true, false, true, "with setup", false]} />
-                  <Row feature="Voice that never leaves the machine (local speech recognition)" cells={[true, false, false, "with setup", false]} />
-                  <Row feature="Captures your ChatGPT, Claude.ai and Gemini web chats into one memory" cells={[true, false, false, false, false]} />
-                  <Row feature="Briefs Claude Code automatically in every project" cells={[true, false, false, false, "with setup"]} />
-                  <Row feature="Full conversation history kept, never summarized away" cells={[true, false, false, true, "varies"]} />
-                  <Row feature="A second AI critiques the answer, with no tools and no ability to act" cells={[true, false, false, "multi-agent rooms", false]} />
-                  <Row feature="Signed Windows installer with a verified updater" cells={[true, true, true, false, "varies"]} />
-                  <Row feature="Setup time" cells={["minutes", "minutes", "minutes", "an afternoon", "an hour"]} />
-                  <Row feature="Ongoing cost beyond your AI plan" cells={["none", "subscription", "subscription", "server bill", "varies"]} />
-                  <Row feature="Mac and Linux" cells={[false, true, true, true, true]} />
+                  <Row feature="Runs on your own PC, memory stored as files on your disk" cells={[true, false, false, "xAI's cloud", "on your server", "partly"]} />
+                  <Row feature="Watches your inbox across Outlook, Gmail, iCloud and Yahoo" cells={[true, false, "Outlook only", "Gmail, Outlook", "with setup", false]} />
+                  <Row feature="Tells forged mail from genuine mail using the sender's own authentication records" cells={[true, false, false, "not stated", false, false]} />
+                  <Row feature="Every send, reply, forward and delete waits for your approval, and no setting can turn that off" cells={[true, "n/a", "n/a", "configurable", "configurable", "n/a"]} />
+                  <Row feature="Calendar and to-do list inside the app" cells={[true, false, true, "via connectors", "with setup", false]} />
+                  <Row feature="Voice that never leaves the machine (local speech recognition)" cells={[true, false, false, "not stated", "with setup", false]} />
+                  <Row feature="Captures your ChatGPT, Claude.ai and Gemini web chats into one memory" cells={[true, false, false, false, false, false]} />
+                  <Row feature="Briefs Claude Code automatically in every project" cells={[true, false, false, false, false, "with setup"]} />
+                  <Row feature="Full conversation history kept, never summarized away" cells={[true, false, false, "memory per Bot", true, "varies"]} />
+                  <Row feature="A second AI critiques the answer, with no tools and no ability to act" cells={[true, false, false, "reviews its actions", "multi-agent rooms", false]} />
+                  <Row feature="Signed Windows installer with a verified updater" cells={[true, true, true, "desktop app", false, "varies"]} />
+                  <Row feature="Setup time" cells={["minutes", "minutes", "minutes", "minutes", "an afternoon", "an hour"]} />
+                  <Row feature="Ongoing cost beyond your AI plan" cells={["none", "subscription", "subscription", "$30/mo plan", "server bill", "varies"]} />
+                  <Row feature="Mac and Linux" cells={[false, true, true, true, true, true]} />
                 </tbody>
               </table>
             </div>
           </div>
 
           <p className="text-xs text-[#999999] mt-4 text-center">
-            Based on each product&apos;s public documentation, September 2026.
+            Based on each product&apos;s public documentation, September 2026. Grok Bot: xAI&apos;s own pages, December 2026.
           </p>
         </div>
       </section>
@@ -194,12 +195,22 @@ export default function ComparePage() {
           />
           <FeatureCard
             icon="cpu"
+            title="Grok Bot (xAI)"
+            description="xAI's named AI agents operate on hardware within xAI's cloud. This setup allows them to continue functioning even when your laptop is powered down. These agents integrate directly into Gmail, Outlook, calendars and other business applications. A distinct review agent monitors the actions they perform. Everything from your mail to your files is kept on that cloud computer. You are the one who decides if a Bot has permission to send mail without checking with you first. Your memory and files stay on your own PC with MakoBot. The software never sends mail until you give the go-ahead."
+          />
+          <FeatureCard
+            icon="cpu"
+            title="Other new cloud agents (Claude Cowork, ChatGPT dots, Gemini Spark, Perplexity Computer)"
+            description="Most of these agents operate on cloud-based computers rented by their developers. This means a task continues even if you turn your PC off. The desktop program connects to your personal files, but it only has access to the specific folders you choose to link. You choose from three modes in Cowork, with just a single one requiring confirmation prior to each action. MakoBot runs locally on your PC and stores its data there. It holds back every email until you give it the green light to proceed."
+          />
+          <FeatureCard
+            icon="cpu"
             title="Server agents (Hermes Agent, OpenClaw)"
             description="Open source, endlessly extensible, and they run anywhere from a five-dollar VPS to a GPU cluster. Superb for engineers who want to own every piece. They assume a terminal, a server, and a chat app in front. MakoBot borrows several of their best ideas and puts them behind one installer."
           />
           <FeatureCard
             icon="brain"
-            title="Memory tools (OpenMemory, Pieces, Mem0)"
+            title="Memory tools (Mem0, Pieces, Letta)"
             description="Shared memory for your coding tools, some of it local and some cloud-assisted. Good at the one job. MakoBot does that job for Claude Code and any MCP client, and then also answers your mail and talks to you."
           />
         </div>
@@ -223,7 +234,6 @@ export default function ComparePage() {
                 <li>You would rather talk than type, and you do not want your voice uploaded.</li>
                 <li>You want a second AI to check an answer without giving it the keys.</li>
                 <li>You are not a terminal person and want a real Windows app with an installer.</li>
-                <li>You work on more than one computer and want the same memory on all of them without another account.</li>
               </ul>
             </div>
 
@@ -233,8 +243,9 @@ export default function ComparePage() {
               <ul className="space-y-3 text-sm text-[#555555] leading-relaxed">
                 <li>You use exactly one AI tool and its built-in memory feels like enough. Come back when you add a second.</li>
                 <li>You want an agent on a server you can reach from Telegram or Discord, and you are comfortable running one. <span className="text-[#0061aa]">Hermes Agent</span> is the strongest of those.</li>
-                <li>You only need shared memory for coding tools and nothing else. <span className="text-[#0061aa]">OpenMemory</span> is leaner.</li>
+                <li>You only need shared memory for coding tools and nothing else. <span className="text-[#0061aa]">Pieces</span> is leaner.</li>
                 <li>You are building a product that needs memory as an API. <span className="text-[#0061aa]">Mem0</span> or <span className="text-[#0061aa]">Letta</span>.</li>
+                <li>If you are okay with your email and files residing in the cloud, <span className="text-[#0061aa]">Grok Bot</span> offers agents that continue to run there even when your computer is shut down.</li>
                 <li>You are on Mac or Linux. MakoBot is Windows for now.</li>
               </ul>
             </div>
