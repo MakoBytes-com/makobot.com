@@ -1,35 +1,44 @@
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
-import { getLatestApprovedAppVersion } from "./db";
-import { MAKOBOT_BUILD } from "./version";
+import { latestApprovedBuild } from "./invites";
+import { MAKOBOT_BUILD, MAKOBOT_VERSION } from "./version";
 
-// The build number the site shows, read from the same app_versions registry
-// the desktop app's update check uses. publish.ps1 registers every new build
-// there (POST /api/versions/register), and that route expires this cache, so
-// the site follows a release on its own.
+// The build number the public site shows: the newest PUBLIC (invitation
+// edition) build approved at /admin/invites, and nothing else.
 //
-// Why: the number used to come from the NEXT_PUBLIC_MAKOBOT_BUILD setting on
-// Vercel, which nothing bumped — the home page said "Build 394" through
-// Builds 395-418 (found 2026-09-30). MAKOBOT_BUILD in version.ts is now only
-// the fallback for a build or preview with no database.
+// Why: there are two editions. The private build (publish.ps1's default
+// edition) is for the owner only and must never be advertised. Until
+// 2026-12-09 this read the app_versions kill-switch registry, which every
+// PRIVATE publish writes to, so the home page and llms.txt announced
+// "build 465", a private build, as the last release. app_versions still
+// records private builds (the kill switch needs a row to target), but nothing
+// public reads it for "latest" any more. MAKOBOT_BUILD in version.ts is the
+// fallback for a build or preview with no database.
 export const BUILD_TAG = "makobot-build";
 
 export const latestBuild = unstable_cache(
   async (): Promise<string> => {
     try {
-      const row = await getLatestApprovedAppVersion();
-      const n = Number(row?.build_number);
+      const row = await latestApprovedBuild();
+      const n = Number(row?.build);
       return Number.isInteger(n) && n > 0 ? String(n) : MAKOBOT_BUILD;
     } catch {
       return MAKOBOT_BUILD;
     }
   },
-  ["makobot-latest-build"],
+  ["makobot-latest-public-build"],
   { tags: [BUILD_TAG], revalidate: 3600 },
 );
 
+/** The full version string ("3.0.0.462") of the newest approved public build, or null. */
+export async function latestPublicVersion(): Promise<string | null> {
+  const row = await latestApprovedBuild();
+  const n = Number(row?.build);
+  return Number.isInteger(n) && n > 0 ? `${MAKOBOT_VERSION}.${n}` : null;
+}
+
 /**
- * Call after anything changes app_versions (a new build registered, a build
- * blocked or deprecated by hand): expires the cached number and the static
+ * Call after anything changes which public build is approved (approved or
+ * withdrawn at /admin/invites): expires the cached number and the static
  * pages that print it, so they follow at once rather than within the hour.
  */
 export function refreshShownBuild() {

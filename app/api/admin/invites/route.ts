@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { listUploadedBuilds } from "@/lib/r2";
+import { refreshShownBuild } from "@/lib/build";
 import {
   approveBuild,
   createInvite,
@@ -89,10 +90,13 @@ export async function POST(req: NextRequest) {
         const found = (await listUploadedBuilds()).find((b) => b.build === build);
         if (!found) return NextResponse.json({ error: `Build ${build} is not in storage.` }, { status: 404 });
         await approveBuild({ build, objectKey: found.objectKey, sha256: found.sha256, size: found.size, by: who.email });
+        // The public site shows the newest APPROVED public build (lib/build.ts).
+        refreshShownBuild();
         return NextResponse.json({ ok: true });
       }
       case "withdrawBuild":
         await withdrawBuild(Number(body.build));
+        refreshShownBuild();
         return NextResponse.json({ ok: true });
       default:
         return NextResponse.json({ error: "Unknown action." }, { status: 400 });
