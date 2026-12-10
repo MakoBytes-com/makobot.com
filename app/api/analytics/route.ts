@@ -35,7 +35,9 @@ function rateLimited(ip: string): boolean {
 export async function POST(req: NextRequest) {
   try {
     const { path, referrer } = await req.json();
-    const safePath = cap(path, 500);
+    // An invitation page's address carries its private link code: never store it.
+    const capped = cap(path, 500);
+    const safePath = capped && capped.startsWith("/invite/") ? "/invite/[private]" : capped;
     if (!safePath) return NextResponse.json({ ok: false }, { status: 400 });
     const ip = (req.headers.get("x-forwarded-for")?.split(",")[0] || req.headers.get("x-real-ip") || "unknown").slice(0, 100);
     const userAgent = (req.headers.get("user-agent") || "unknown").slice(0, 500);
