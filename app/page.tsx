@@ -235,7 +235,6 @@ export default async function Home() {
               <ul className="space-y-3 text-sm text-[#555555] leading-relaxed">
                 <li>Search by words or by meaning. The meaning search runs on your machine with a local model.</li>
                 <li>A backup every night, and dated archives when a file gets big. Nothing is ever deleted to make room.</li>
-                <li>An encrypted sync carries the same memory to your other computers through a folder you already use. It can only add, so a new laptop can never wipe an old desktop.</li>
                 <li>Every night or so it rereads its own notes for contradictions and patterns, and writes down what it noticed.</li>
               </ul>
             </div>
