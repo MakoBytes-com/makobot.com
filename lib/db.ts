@@ -23,7 +23,7 @@ export function getDb() {
   // the admin dashboard's parallel queries hung forever (tested 2026-11-23,
   // postgres 4.1.1; v3.4.9 did not). One query in flight per connection keeps
   // the 5-way parallelism above and removes the hang.
-  _sql = postgres(url, { ssl: "require", prepare: false, max: 5, max_pipeline: 1 });
+  _sql = postgres(url, { ssl: "require", prepare: false, max: 5, max_pipeline: 1, onnotice: () => {} });
   return _sql;
 }
 

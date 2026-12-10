@@ -18,6 +18,11 @@ import { latestBuild } from "./build";
 import { sendMail, mailConfigured, SUPPORT_ADDRESS } from "./mail";
 import { renderEmail } from "./email-template";
 
+/** An invitation page's address carries its private link code: never store or email it. */
+function privatePage(page: string | null): string | null {
+  return page && page.startsWith("/invite/") ? "/invite/[private]" : page;
+}
+
 export interface ChatTurn {
   role: "user" | "assistant";
   text: string;
@@ -113,7 +118,7 @@ export async function createTicket(input: {
   const sql = getDb();
   const rows = await sql`
     INSERT INTO support_tickets (user_id, email, name, subject, message, transcript, page, ip_prefix)
-    VALUES (${input.userId}, ${input.email}, ${input.name}, ${input.subject}, ${input.message}, ${sql.json(input.transcript as unknown as never)}, ${input.page}, ${input.ipPrefix})
+    VALUES (${input.userId}, ${input.email}, ${input.name}, ${input.subject}, ${input.message}, ${sql.json(input.transcript as unknown as never)}, ${privatePage(input.page)}, ${input.ipPrefix})
     RETURNING *
   `;
   const t = rowToTicket(rows[0] as Record<string, unknown>);
@@ -131,7 +136,7 @@ export async function createTicket(input: {
         {
           rows: [
             { label: "From", value: who },
-            { label: "Sent from", value: t.page ? `makobot.com${t.page}` : "makobot.com" },
+            { label: "Sent from", value: t.page ? `makobot.com${privatePage(t.page)}` : "makobot.com" },
             { label: "Account", value: t.user_id ? "Signed in" : "Visitor" },
           ],
         },

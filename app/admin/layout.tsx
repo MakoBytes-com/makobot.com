@@ -8,6 +8,7 @@ import { Logo, Avatar } from "../components";
 const navItems = [
   { href: "/admin", label: "Dashboard", icon: "📊" },
   { href: "/admin/users", label: "Users", icon: "👤" },
+  { href: "/admin/invites", label: "Invitations", icon: "✉️" },
   { href: "/admin/keys", label: "Keys", icon: "🔑" },
   { href: "/admin/versions", label: "Versions", icon: "🛑" },
   { href: "/admin/analytics", label: "Analytics", icon: "📈" },
