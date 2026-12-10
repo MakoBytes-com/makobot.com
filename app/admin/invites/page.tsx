@@ -272,7 +272,7 @@ export default function AdminInvitesPage() {
                     <td className="py-2 pr-3 tabular-nums">{Math.round(u.size / 1_048_576)} MB</td>
                     <td className={`py-2 pr-3 font-semibold ${state === "approved" ? "text-[#007956]" : state === "withdrawn" ? "text-[#a8232b]" : "text-[#8a4b00]"}`}>{state}</td>
                     <td className="py-2 flex gap-2">
-                      {state !== "approved" && <button className={blue} disabled={!!busy} onClick={() => confirm(`Approve build ${u.build} for every invited person? Their copies will offer to install it.`) && act("Approve", { action: "approveBuild", build: u.build })}>Approve</button>}
+                      {state !== "approved" && <button className={blue} disabled={!!busy} onClick={() => confirm(`Approve build ${u.build} for every invited person? Every copy must install it: from Build 473 on they install it by themselves.`) && act("Approve", { action: "approveBuild", build: u.build })}>Approve</button>}
                       {state === "approved" && <button className={red} disabled={!!busy} onClick={() => confirm(`Withdraw build ${u.build}? Copies running it must update before they can be used.`) && act("Withdraw", { action: "withdrawBuild", build: u.build })}>Withdraw</button>}
                     </td>
                   </tr>
