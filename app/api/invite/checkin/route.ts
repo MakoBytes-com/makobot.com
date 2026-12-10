@@ -98,9 +98,15 @@ export async function POST(req: NextRequest) {
       // than this one that also meets the minimum. Withdrawing the newest build,
       // or setting the minimum past every approved one, must not strand anybody.
       const replacement = latestOut && (!sw.minBuild || latestOut.build >= sw.minBuild);
-      if (replacement && ((sw.minBuild && build < sw.minBuild) || own === "withdrawn")) {
+      // 2026-12-10, Russell: "For future releases, I want to force the update.
+      // I don't want to give people the choice." So any newer approved build is
+      // required, not just offered. Copies from Build 473 on install it by
+      // themselves; older ones are held until their Install button is pressed.
+      if (replacement) {
         status = "update_required";
-        message = "This version of MakoBot has been withdrawn. Install the update to keep using it.";
+        message = own === "withdrawn"
+          ? "This version of MakoBot has been withdrawn. MakoBot is installing the update."
+          : `MakoBot is installing a required update (Build ${latestOut.build}).`;
       }
     }
     return answer(status, message, { latest: latestOut, minBuild: sw.minBuild });
