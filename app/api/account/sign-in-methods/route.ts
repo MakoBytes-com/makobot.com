@@ -4,7 +4,7 @@ import { createLinkIntent, listSignInMethods, unlinkIdentity, type SignInProvide
 import { isSameOrigin, LINK_COOKIE_MAX_AGE, LINK_COOKIE_PATH, LINK_COOKIE_PLAIN, LINK_COOKIE_SECURE } from "@/lib/account-link";
 import { rateLimit } from "@/lib/ratelimit";
 import { isFreshSignIn, REAUTH_BODY } from "@/lib/fresh-sign-in";
-import { scheduleNotice } from "@/lib/account-notice";
+import { sendNoticesSoon } from "@/lib/admin-notice";
 import { microsoftSignInConfigured } from "@/lib/microsoft-signin";
 
 /**
@@ -110,7 +110,8 @@ export async function DELETE(req: NextRequest) {
     const r = await unlinkIdentity(userId, body.provider, body.accountId);
     if (r === "last") return json({ error: "You need at least one way to sign in. Link another method first." }, 409);
     if (r === "not-found") return json({ error: "That sign-in method isn't linked to your account." }, 404);
-    scheduleNotice(userId, { kind: "unlinked", provider: body.provider });
+    // The account's notice was queued in the unlink's own transaction (round 3l); sent now, retried by the cron.
+    sendNoticesSoon();
     return json({ ok: true });
   } catch (err) {
     console.error("[account] unlink failed:", err);

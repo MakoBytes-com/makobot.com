@@ -54,14 +54,11 @@ export async function GET() {
       recentDownloads,
     });
   } catch (err) {
-    // Surface the actual failure to the client instead of returning a
-    // generic 500 with no body. The dashboard's catch block surfaces
-    // `error.message` to the user.
+    // The full error, stack included, goes to the server log only; the
+    // dashboard shows a short message (audit round 3, Claude L6: no stack or
+    // file paths in a response).
     const e = err as Error;
     console.error("[/api/admin/stats] failed:", e);
-    return NextResponse.json(
-      { error: e.message || "Stats query failed", stack: e.stack?.split("\n").slice(0, 5).join(" | ") },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: `Stats query failed: ${String(e?.message || "unknown error").split("\n")[0].slice(0, 200)}` }, { status: 500 });
   }
 }

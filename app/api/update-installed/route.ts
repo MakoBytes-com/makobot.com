@@ -1,3 +1,4 @@
+import { readJsonObject, badJsonBody } from "@/lib/request-guard";
 import { NextRequest, NextResponse } from "next/server";
 import { ensureUpdateEventsTable, recordUpdateEvent, licenseKeyFingerprint } from "@/lib/db";
 import { rateLimit, ipOf, ipPrefix } from "@/lib/ratelimit";
@@ -25,10 +26,15 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false }, { status: 429 });
   }
   try {
-    const body = await request.json().catch(() => ({}));
+    // A JSON object with at least one version, or 400 (audit round 3, Claude
+    // L1): a null or empty body used to be saved as an all-blank event. The
+    // older builds send both versions every time and ignore the answer.
+    const body = await readJsonObject(request);
+    if (!body) return badJsonBody();
     const version = (v: unknown) => (typeof v === "string" && /^[0-9A-Za-z.\- ]{1,50}$/.test(v) ? v : null);
     const fromVersion = version(body.fromVersion);
     const toVersion = version(body.toVersion);
+    if (!fromVersion && !toVersion) return NextResponse.json({ ok: false, error: "fromVersion or toVersion is required." }, { status: 400 });
     const rawKey = typeof body.licenseKey === "string" ? body.licenseKey.trim().toUpperCase().slice(0, 50) : "";
     const keyPrint = KEY_RX.test(rawKey) ? licenseKeyFingerprint(rawKey) : null;
     const userAgent = request.headers.get("user-agent")?.slice(0, 300) || null;

@@ -294,5 +294,9 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
   },
   pages: {
     signIn: "/get-key",
+    // Sign-in failures (a callback that threw, a provider error) land on our
+    // own page with ?error=<Auth.js code>, not Auth.js's bare default page
+    // (audit round 3, Claude L3). /get-key explains each one plainly.
+    error: "/get-key",
   },
 });

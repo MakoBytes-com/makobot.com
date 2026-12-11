@@ -1,3 +1,4 @@
+import { readJsonFields } from "@/lib/request-guard";
 import { NextRequest, NextResponse } from "next/server";
 import { getKeyByString, trackEvent } from "@/lib/db";
 import { ipOf } from "@/lib/ratelimit";
@@ -45,7 +46,7 @@ export async function POST(req: NextRequest) {
     const ip = ipOf(req) ?? "unknown";
     if (rateLimited(ip)) return NextResponse.json({ ok: false }, { status: 429 });
 
-    const body = await req.json().catch(() => ({}));
+    const body = await readJsonFields(req);
     const key = typeof body.key === "string" ? body.key.trim().toUpperCase().slice(0, 50) : "";
     const version = typeof body.version === "string" ? body.version.slice(0, 50) : null;
 

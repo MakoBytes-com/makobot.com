@@ -11,7 +11,7 @@ const services: Array<{ name: string; url: string; description: string; category
     name: "Vercel",
     url: `${VERCEL_DASHBOARD_BASE}/makobot-com`,
     description:
-      "Hosting. makobot.com runs here (pages, API routes, the 10-minute support-alerts cron). A push does NOT publish: each new master commit asks for a release, and it goes live only after a Face ID approval on an approver's phone.",
+      "Hosting. makobot.com runs here (pages, API routes, the 10-minute support-alerts and support-deliveries crons). A push does NOT publish: each new master commit asks for a release, and it goes live only after a Face ID approval on an approver's phone.",
     category: "Hosting",
   },
   {

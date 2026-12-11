@@ -1,7 +1,8 @@
 import { NextResponse, after } from "next/server";
 import { auth } from "@/lib/auth";
 import { rateLimit, clientKey, rateLimitHeaders, ipOf, ipPrefix } from "@/lib/ratelimit";
-import { createTicket, processTicketAlerts, sendLegacyTicketAlert, type ChatTurn } from "@/lib/support";
+import { createTicket, processTicketAlerts, sendLegacyTicketAlert, oneLine, type ChatTurn } from "@/lib/support";
+import { assistantTurnIsGenuine } from "@/lib/chat-turn-sign";
 import { verifyTurnstile } from "@/lib/turnstile";
 import { isStrictEmail } from "@/lib/email-address";
 import { badJsonBody, readJsonObject } from "@/lib/request-guard";
@@ -35,15 +36,25 @@ export async function POST(request: Request) {
   const sessionUserId = Number(session?.user?.id) > 0 ? Number(session?.user?.id) : null;
 
   const email = (sessionEmail ?? (typeof body.email === "string" ? body.email : "")).trim().toLowerCase();
-  const name = session?.user?.name ?? (typeof body.name === "string" ? body.name.trim().slice(0, 80) || null : null);
+  const name = session?.user?.name ?? (typeof body.name === "string" ? oneLine(body.name).slice(0, 80) || null : null);
   const message = typeof body.message === "string" ? body.message.trim().slice(0, 4000) : "";
-  const subject = (typeof body.subject === "string" ? body.subject.trim().slice(0, 120) : "") || message.split(/\n/)[0].slice(0, 80) || "Support request";
+  // One line (audit round 3, Claude L8): a subject is used in email headers,
+  // so line breaks and other control characters become a single space.
+  const subject = oneLine(typeof body.subject === "string" ? body.subject : "").slice(0, 120) || oneLine(message.split(/\n/)[0]).slice(0, 80) || "Support request";
   const page = typeof body.page === "string" ? body.page.slice(0, 300) : null;
+  // The transcript comes from the visitor's browser. An "assistant" line is
+  // the assistant's only if it carries the chat route's signature over its
+  // exact text; otherwise it is kept but marked unverified (audit round 3,
+  // Claude L7), so a made-up promise never reads as the assistant's.
   const transcript: ChatTurn[] = Array.isArray(body.transcript)
     ? body.transcript
-        .filter((t): t is { role: string; text: string } => typeof t === "object" && t !== null && typeof (t as { text?: unknown }).text === "string")
-        .map((t) => ({ role: t.role === "assistant" ? "assistant" : "user", text: String(t.text).slice(0, 1500) }) as ChatTurn)
+        .filter((t): t is { role: string; text: string; sig?: unknown } => typeof t === "object" && t !== null && typeof (t as { text?: unknown }).text === "string")
         .slice(-20)
+        .map((t): ChatTurn => {
+          const text = String(t.text);
+          if (t.role !== "assistant") return { role: "user", text: text.slice(0, 1500) };
+          return assistantTurnIsGenuine(text, t.sig) ? { role: "assistant", text: text.slice(0, 1500) } : { role: "assistant", text: text.slice(0, 1500), unverified: true };
+        })
     : [];
 
   // Strict: the address becomes the owner alert's reply_to (audit round 2, M2).
@@ -54,7 +65,8 @@ export async function POST(request: Request) {
   // Only an admin skips it: anyone can make a Google or GitHub account, so
   // being signed in alone proves nothing (audit round 2, L11).
   if (!session?.user?.isAdmin) {
-    const turnstile = await verifyTurnstile(typeof body.turnstileToken === "string" ? body.turnstileToken : null, ipOf(request));
+    // Only tokens from the two ticket forms: the contact page ("contact") and the chat's "Talk to a person" ("support-chat").
+    const turnstile = await verifyTurnstile(typeof body.turnstileToken === "string" ? body.turnstileToken : null, ipOf(request), { actions: ["contact", "support-chat"] });
     if (!turnstile.ok) {
       return NextResponse.json({ error: "The human check did not pass. Reload the page and try again, or email support@makobot.com." }, { status: 400 });
     }

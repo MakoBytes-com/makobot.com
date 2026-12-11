@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { needsReauth, ReauthButton } from "../reauth";
+import { outcomeUnknown, unknownOutcomeMessage, readAnswer, answerConfirms, answerError } from "@/lib/admin-outcome";
 
 interface AppVersion {
   version: string;
@@ -17,15 +19,72 @@ export default function AdminVersionsPage() {
   const [showAdd, setShowAdd] = useState(false);
   const [addVersion, setAddVersion] = useState("");
   const [addBuild, setAddBuild] = useState("");
+  // Every action's result is checked and a failure is said plainly (audit
+  // round 3): a refused Block must never look as if it worked.
+  const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [needReauth, setNeedReauth] = useState(false);
+  const [busy, setBusy] = useState(false);
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { void load(); }, []);
 
-  async function load() {
+  /** True only when the list was read from the server just now (round 3n). */
+  async function load(): Promise<boolean> {
     setLoading(true);
-    const res = await fetch("/api/admin/versions");
-    const data = await res.json();
-    setVersions(data.versions || []);
-    setLoading(false);
+    try {
+      const res = await fetch("/api/admin/versions", { cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !Array.isArray(data.versions)) {
+        throw new Error(
+          res.status === 401 || res.status === 403
+            ? "you are signed out or no longer an admin. Reload the page and sign in again."
+            : data.error || `HTTP ${res.status}`,
+        );
+      }
+      setVersions(data.versions);
+      setLoadError("");
+      return true;
+    } catch (e) {
+      // What is on screen (if anything) stays, marked out of date by this message.
+      setLoadError(`Could not load the versions (${e instanceof Error ? e.message : "the network request failed"}). Reload the page to try again.`);
+      return false;
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  /**
+   * Send one change; true when the server accepted it. A refusal (4xx) changed
+   * nothing and says so. A server error or no answer at all may have come
+   * AFTER the change was saved (audit round 3m): the outcome is said to be
+   * unknown and the list is reloaded from the server, which shows what is
+   * actually in effect.
+   */
+  async function send(method: "PATCH" | "POST", body: Record<string, unknown>, what: string): Promise<boolean> {
+    setError("");
+    setNeedReauth(false);
+    setBusy(true);
+    try {
+      const res = await fetch("/api/admin/versions", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const data = await readAnswer(res);
+      if (res.ok && answerConfirms(data)) return true;
+      // A server error, or a 2xx whose body was lost (round 3n): it may have been applied.
+      if (res.ok || outcomeUnknown(res.status)) {
+        const reloaded = await load();
+        setError(unknownOutcomeMessage(what, answerError(res, data), reloaded));
+        return false;
+      }
+      setNeedReauth(needsReauth(res.status, data ?? {}));
+      setError(`${what} failed: ${answerError(res, data)}. Nothing was changed.`);
+      return false;
+    } catch (e) {
+      // No answer: it may have been applied.
+      const reloaded = await load();
+      setError(unknownOutcomeMessage(what, e instanceof Error ? e.message : "the network request failed", reloaded));
+      return false;
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function flip(v: AppVersion, newStatus: AppVersion["status"]) {
@@ -46,25 +105,19 @@ export default function AdminVersionsPage() {
       );
       if (!ok) return;
     }
-    await fetch("/api/admin/versions", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ version: v.version, status: newStatus, message }),
-    });
-    await load();
+    const done = await send("PATCH", { version: v.version, status: newStatus, message }, `Marking build ${v.build_number} ${newStatus}`);
+    if (done) await load();
   }
 
   async function addRow() {
     const buildNum = parseInt(addBuild);
     if (!addVersion || !Number.isFinite(buildNum)) {
-      alert("Need both version (e.g. 2.0.0.103) and build number (e.g. 103)");
+      setError("Need both version (e.g. 2.0.0.103) and build number (e.g. 103).");
       return;
     }
-    await fetch("/api/admin/versions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ version: addVersion, buildNumber: buildNum, status: "ok" }),
-    });
+    // The form keeps what was typed, and stays open, unless the server accepted it.
+    const done = await send("POST", { version: addVersion.trim(), buildNumber: buildNum, status: "ok" }, `Registering ${addVersion.trim()}`);
+    if (!done) return;
     setAddVersion("");
     setAddBuild("");
     setShowAdd(false);
@@ -108,11 +161,19 @@ export default function AdminVersionsPage() {
         security holes).
       </p>
 
+      {error && (
+        <div role="alert" className="mb-6 rounded-lg border border-[#ffcaca] bg-[#fef2f2] px-4 py-3 text-sm text-[#a8232b]">
+          {error}
+          {needReauth && <ReauthButton redirectTo="/admin/versions" />}
+        </div>
+      )}
+
       {showAdd && (
         <div className="bg-[#f8f9fb] rounded-xl border border-[#dbdbdb] p-4 mb-6 flex gap-3 items-end">
           <div>
-            <label className="block text-xs text-[#5e5e5e] mb-1">Version</label>
+            <label htmlFor="add-version" className="block text-xs text-[#5e5e5e] mb-1">Version</label>
             <input
+              id="add-version"
               value={addVersion}
               onChange={(e) => setAddVersion(e.target.value)}
               placeholder="2.0.0.103"
@@ -120,8 +181,10 @@ export default function AdminVersionsPage() {
             />
           </div>
           <div>
-            <label className="block text-xs text-[#5e5e5e] mb-1">Build #</label>
+            <label htmlFor="add-build" className="block text-xs text-[#5e5e5e] mb-1">Build #</label>
             <input
+              id="add-build"
+              inputMode="numeric"
               value={addBuild}
               onChange={(e) => setAddBuild(e.target.value)}
               placeholder="103"
@@ -130,7 +193,8 @@ export default function AdminVersionsPage() {
           </div>
           <button
             onClick={addRow}
-            className="px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] text-white text-sm font-semibold"
+            disabled={busy}
+            className="px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] text-white text-sm font-semibold disabled:opacity-50"
           >
             Register
           </button>
@@ -139,6 +203,10 @@ export default function AdminVersionsPage() {
 
       {loading ? (
         <p className="text-[#5e5e5e]">Loading...</p>
+      ) : loadError ? (
+        <p role="alert" className="rounded-lg border border-[#ffcaca] bg-[#fef2f2] px-4 py-3 text-sm text-[#a8232b]">
+          {loadError}
+        </p>
       ) : versions.length === 0 ? (
         <div className="bg-[#f8f9fb] rounded-xl border border-[#dbdbdb] p-8 text-center text-[#5e5e5e]">
           No versions registered yet. Register Build 102 + future builds with{" "}
@@ -174,6 +242,7 @@ export default function AdminVersionsPage() {
                       {v.status !== "ok" && (
                         <button
                           onClick={() => flip(v, "ok")}
+                          disabled={busy}
                           className="px-2 py-1 text-xs rounded bg-[#10B98120] text-[#10B981] hover:bg-[#10B98140]"
                         >
                           Mark OK
@@ -182,6 +251,7 @@ export default function AdminVersionsPage() {
                       {v.status !== "deprecated" && (
                         <button
                           onClick={() => flip(v, "deprecated")}
+                          disabled={busy}
                           className="px-2 py-1 text-xs rounded bg-[#F59E0B20] text-[#F59E0B] hover:bg-[#F59E0B40]"
                         >
                           Deprecate
@@ -190,6 +260,7 @@ export default function AdminVersionsPage() {
                       {v.status !== "blocked" && (
                         <button
                           onClick={() => flip(v, "blocked")}
+                          disabled={busy}
                           className="px-2 py-1 text-xs rounded bg-[#DC262620] text-[#DC2626] hover:bg-[#DC262640]"
                         >
                           Block

@@ -7,6 +7,9 @@
 
 import { escapeHtml } from "./mail";
 
+/** How an assistant line the site did not sign is labelled (lib/chat-turn-sign.ts). */
+export const UNVERIFIED_LABEL = "not verified: sent by the visitor's browser, the site cannot confirm the assistant said this";
+
 const LOGO_URL = "https://www.makobot.com/images/email-logo-v1.png";
 const SITE = "https://www.makobot.com";
 
@@ -18,7 +21,7 @@ export interface EmailBlock {
   /** Label / value rows. */
   rows?: { label: string; value: string }[];
   /** A short chat transcript. */
-  transcript?: { role: "user" | "assistant"; text: string }[];
+  transcript?: { role: "user" | "assistant"; text: string; unverified?: boolean }[];
   /** A button. */
   button?: { label: string; href: string };
 }
@@ -89,13 +92,19 @@ export function renderEmail(spec: EmailSpec): { html: string; text: string } {
       const lines = b.transcript
         .map((t) => {
           const user = t.role === "user";
-          return `<tr><td align="${user ? "right" : "left"}" style="padding:3px 0;"><table role="presentation" cellpadding="0" cellspacing="0" style="max-width:88%;"><tr><td style="background:${user ? "#0061aa" : "#e6f0f9"};color:${user ? "#ffffff" : "#1d3554"};border-radius:12px;padding:8px 12px;font-size:14px;line-height:1.5;white-space:pre-wrap;">${escapeHtml(t.text)}</td></tr></table></td></tr>`;
+          // An assistant line the site cannot vouch for (lib/chat-turn-sign.ts, audit round 3) says so.
+          const flag = !user && t.unverified ? `<div style="font-size:11px;font-weight:700;color:#a8232b;margin:0 0 3px;">${escapeHtml(UNVERIFIED_LABEL)}</div>` : "";
+          return `<tr><td align="${user ? "right" : "left"}" style="padding:3px 0;"><table role="presentation" cellpadding="0" cellspacing="0" style="max-width:88%;"><tr><td style="background:${user ? "#0061aa" : "#e6f0f9"};color:${user ? "#ffffff" : "#1d3554"};border-radius:12px;padding:8px 12px;font-size:14px;line-height:1.5;white-space:pre-wrap;">${flag}${escapeHtml(t.text)}</td></tr></table></td></tr>`;
         })
         .join("");
       parts.push(
         `<p style="margin:0 0 6px;font-size:12px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:#5f6f86;">The chat before they asked for a person</p><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px;">${lines}</table>`
       );
-      plain.push("The chat before they asked for a person:", ...b.transcript.map((t) => `${t.role === "user" ? "Visitor" : "Assistant"}: ${t.text}`), "");
+      plain.push(
+        "The chat before they asked for a person:",
+        ...b.transcript.map((t) => `${t.role === "user" ? "Visitor" : t.unverified ? `Assistant (${UNVERIFIED_LABEL})` : "Assistant"}: ${t.text}`),
+        "",
+      );
     }
     if (b.button) {
       parts.push(

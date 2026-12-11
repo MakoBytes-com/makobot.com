@@ -100,8 +100,10 @@ export default function ComparePage() {
             <ul className="space-y-3 text-sm sm:text-base text-[#555555] leading-relaxed mb-6">
               <li>
                 <span className="text-[#333333] font-semibold">They are silos.</span>{" "}
-                What Claude remembers never reaches ChatGPT. The moment you use
-                a second tool, your context splits.
+                Claude and ChatGPT do not share memory automatically. To transfer
+                what Claude remembers, you have to export it and manually paste it
+                into ChatGPT. Because of this manual process, the two systems will
+                diverge again once you resume your work.
               </li>
               <li>
                 <span className="text-[#333333] font-semibold">They summarize.</span>{" "}
@@ -114,9 +116,15 @@ export default function ComparePage() {
                 their retention policy. MakoBot&apos;s memory is files on your disk.
               </li>
               <li>
-                <span className="text-[#333333] font-semibold">They are not portable.</span>{" "}
-                Leave the product, lose the memory. MakoBot&apos;s follows you to
-                whatever tool you use next year.
+                {/* Audit round 3: Claude does offer memory export and import (by copy and paste,
+                    support.claude.com article 12123587, checked December 2026), so the claim is
+                    about automatic sharing, not portability. Text from the local rewriter. */}
+                <span className="text-[#333333] font-semibold">They don&apos;t stay in sync.</span>{" "}
+                Claude allows you to export your memory so you can paste it into a
+                different tool. This creates a one-time snapshot rather than a shared
+                record. MakoBot works differently because its memory consists of files
+                on your disk that every connected tool can read, whether it is this
+                year or next.
               </li>
             </ul>
             <p className="text-[#0061aa] text-base font-semibold">

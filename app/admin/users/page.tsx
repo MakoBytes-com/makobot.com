@@ -1,9 +1,11 @@
 "use client";
 import { Avatar } from "../../components";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { signIn, useSession } from "next-auth/react";
 import { authJsProviderId } from "../../use-microsoft-signin";
+import { needsReauth, ReauthButton } from "../reauth";
+import { outcomeUnknown, unknownOutcomeMessage, readAnswer, answerConfirms, answerError } from "@/lib/admin-outcome";
 
 interface User {
   id: number;
@@ -14,6 +16,13 @@ interface User {
   created_at: string;
   key_count: number;
   download_count: number;
+}
+
+/** The account a link asked for (?user=N, or #user-N), if any. */
+function wantedUserId(): number | null {
+  if (typeof window === "undefined") return null;
+  const raw = new URLSearchParams(window.location.search).get("user") ?? window.location.hash.replace(/^#user-/, "");
+  return /^[1-9][0-9]{0,9}$/.test(raw) ? Number(raw) : null;
 }
 
 export default function AdminUsersPage() {
@@ -35,22 +44,58 @@ export default function AdminUsersPage() {
   const [needReauth, setNeedReauth] = useState(false);
   const { data: session } = useSession();
 
-  useEffect(() => {
-    fetch("/api/admin/users", { cache: "no-store" })
-      .then(async (r) => {
-        const data = await r.json().catch(() => ({}));
-        if (!r.ok || !Array.isArray(data.users)) {
-          throw new Error(
-            r.status === 401 || r.status === 403
-              ? "Could not load users: you are signed out or no longer an admin. Reload the page and sign in again."
-              : data.error || `Could not load users (HTTP ${r.status}).`,
-          );
+  // Also run again after a change whose outcome is unknown (round 3m), to show what is really in effect.
+  // True only when the list was read from the server just now (round 3n).
+  const load = useCallback(async (): Promise<boolean> => {
+    try {
+      const r = await fetch("/api/admin/users", { cache: "no-store" });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok || !Array.isArray(data.users)) {
+        throw new Error(
+          r.status === 401 || r.status === 403
+            ? "Could not load users: you are signed out or no longer an admin. Reload the page and sign in again."
+            : data.error || `Could not load users (HTTP ${r.status}).`,
+        );
+      }
+      let list: User[] = data.users;
+      // Opened from a link to one account (Admin > Support, round 3n): that account is fetched
+      // by id when it is not among the newest loaded, and shown first.
+      const wanted = wantedUserId();
+      if (wanted && !list.some((u) => u.id === wanted)) {
+        // Its own failure never fails the whole list: the list is still current, only that row is missing.
+        try {
+          const one = await fetch(`/api/admin/users?id=${wanted}`, { cache: "no-store" });
+          const d = await one.json().catch(() => ({}));
+          if (one.ok && Array.isArray(d.users)) list = [...(d.users as User[]), ...list];
+          else if (one.status === 404) setNotice(`User ${wanted} no longer exists.`);
+          else setNotice(`User ${wanted} could not be loaded (HTTP ${one.status}); it is not in the list below. Reload the page to try again.`);
+        } catch {
+          setNotice(`User ${wanted} could not be loaded (the network request failed); it is not in the list below. Reload the page to try again.`);
         }
-        setUsers(data.users);
-      })
-      .catch((e: unknown) => setLoadError(e instanceof Error ? e.message : "Could not load users."))
-      .finally(() => setLoading(false));
+      }
+      setUsers(list);
+      setLoadError("");
+      return true;
+    } catch (e) {
+      // What is on screen (if anything) stays, marked out of date by this message.
+      setLoadError(`${e instanceof Error ? e.message : "Could not load users."} Reload the page to try again.`);
+      return false;
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    const first = setTimeout(() => void load(), 0);
+    return () => clearTimeout(first);
+  }, [load]);
+
+  // Arriving from Admin > Support with ?user=<id>#user-<id> (rounds 3m, 3n): bring that row into view once the list is in.
+  useEffect(() => {
+    const wanted = wantedUserId();
+    if (!wanted || !users.length) return;
+    document.getElementById(`user-${wanted}`)?.scrollIntoView({ block: "center" });
+  }, [users]);
 
   // The row changes only once the server has accepted the change: a refused
   // or failed request must never show access removed while it is still there.
@@ -63,16 +108,25 @@ export default function AdminUsersPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId, isAdmin: !currentState }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setNeedReauth(res.status === 403 && data.reauth === true);
-        setError(data.error || `Could not change admin access (HTTP ${res.status}). Nothing was changed.`);
+      const data = await readAnswer(res);
+      // The row changes only on an answer that says what is now in effect (round 3n).
+      if (res.ok && answerConfirms(data) && typeof data?.isAdmin === "boolean") {
+        setNeedReauth(false);
+        setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, is_admin: data.isAdmin === true } : u)));
         return;
       }
-      setNeedReauth(false);
-      setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, is_admin: data.isAdmin === true } : u)));
+      // A server error, or a 2xx whose body was lost (rounds 3m, 3n): unknown, reload.
+      if (res.ok || outcomeUnknown(res.status)) {
+        const reloaded = await load();
+        setError(unknownOutcomeMessage("Changing admin access", answerError(res, data), reloaded));
+        return;
+      }
+      setNeedReauth(res.status === 403 && data?.reauth === true);
+      setError(`Could not change admin access (${answerError(res, data)}). Nothing was changed.`);
     } catch (e) {
-      setError((e as Error).message || "Could not change admin access. Nothing was changed.");
+      // No answer: it may have been applied (round 3m).
+      const reloaded = await load();
+      setError(unknownOutcomeMessage("Changing admin access", (e as Error).message || "the network request failed", reloaded));
     }
   }
 
@@ -93,20 +147,33 @@ export default function AdminUsersPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId: confirming.id }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setError(data.error || "Could not delete this user.");
+      const data = await readAnswer(res);
+      if (res.ok && answerConfirms(data, ["email"])) {
+        setNeedReauth(false);
+        setUsers((prev) => prev.filter((u) => u.id !== confirming.id));
+        const r = (data?.removed ?? {}) as { keysRevoked?: number; downloadsDetached?: number };
+        setNotice(
+          `Deleted ${String(data?.email)}. Revoked ${r.keysRevoked ?? 0} licence key(s). ` +
+            `${r.downloadsDetached ?? 0} download record(s) kept for stats but no longer linked to anyone.`
+        );
+        setConfirming(null);
         return;
       }
-      setUsers((prev) => prev.filter((u) => u.id !== confirming.id));
-      const r = data.removed || {};
-      setNotice(
-        `Deleted ${data.email}. Revoked ${r.keysRevoked ?? 0} licence key(s). ` +
-          `${r.downloadsDetached ?? 0} download record(s) kept for stats but no longer linked to anyone.`
-      );
-      setConfirming(null);
+      // A server error, or a 2xx whose body was lost (rounds 3m, 3n): unknown, reload.
+      if (res.ok || outcomeUnknown(res.status)) {
+        setConfirming(null);
+        const reloaded = await load();
+        setError(unknownOutcomeMessage("Deleting the user", answerError(res, data), reloaded));
+        return;
+      }
+      // Deleting needs a sign-in from the last 10 minutes (audit round 3, Claude M2).
+      setNeedReauth(needsReauth(res.status, data ?? {}));
+      setError(data && typeof data.error === "string" ? data.error : "Could not delete this user.");
     } catch (e) {
-      setError((e as Error).message || "Could not delete this user.");
+      // No answer: it may have been deleted (round 3m).
+      setConfirming(null);
+      const reloaded = await load();
+      setError(unknownOutcomeMessage("Deleting the user", (e as Error).message || "the network request failed", reloaded));
     } finally {
       setDeleting(false);
     }
@@ -114,8 +181,8 @@ export default function AdminUsersPage() {
 
   const filtered = users.filter(
     (u) =>
-      u.email.toLowerCase().includes(search.toLowerCase()) ||
-      u.name.toLowerCase().includes(search.toLowerCase())
+      (u.email ?? "").toLowerCase().includes(search.toLowerCase()) ||
+      (u.name ?? "").toLowerCase().includes(search.toLowerCase())
   );
 
   return (
@@ -180,7 +247,7 @@ export default function AdminUsersPage() {
               </thead>
               <tbody>
                 {filtered.map((user) => (
-                  <tr key={user.id} className="border-t border-[#dbdbdb]/50 hover:bg-[#dbdbdb]/20">
+                  <tr key={user.id} id={`user-${user.id}`} className="border-t border-[#dbdbdb]/50 hover:bg-[#dbdbdb]/20 target:bg-[#fffbeb]">
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-3">
                         <Avatar src={user.avatar_url} name={user.name} size={32} />
@@ -280,7 +347,10 @@ export default function AdminUsersPage() {
             />
 
             {error && (
-              <p className="text-sm text-[#DC2626] mb-4 leading-relaxed">{error}</p>
+              <p role="alert" className="text-sm text-[#DC2626] mb-4 leading-relaxed">
+                {error}
+                {needReauth && <ReauthButton redirectTo="/admin/users" />}
+              </p>
             )}
 
             <div className="flex gap-3 justify-end">

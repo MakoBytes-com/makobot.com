@@ -1,9 +1,14 @@
 // One-shot backfill of the app_versions kill-switch table for Builds 88-103.
-// Idempotent — safe to re-run; uses INSERT ... ON CONFLICT DO UPDATE.
+// Safe to re-run: a build that is not in the table yet is added with the
+// status below; a build that IS there keeps its status and message (only its
+// build number is refreshed), exactly like registerAppVersion in lib/db.ts
+// and POST /api/versions/register. Audit round 3: this used to overwrite
+// status and message on conflict, so re-running it lifted any block set in
+// Admin > Versions (88-102 back to deprecated, 103 back to ok).
 //
-// Build 103 is the current LIVE build. Builds 88-102 are marked "deprecated"
-// (still installable, but the app shows a soft "please update" banner).
-// If a user is on a deprecated build the kill-switch never blocks them.
+// The statuses below are only the STARTING values for a missing row: Build
+// 103 "ok", Builds 88-102 "deprecated" (still installable, with a soft
+// "please update" banner). Change a status in Admin > Versions instead.
 //
 // Usage:
 //   node scripts/backfill-versions.mjs
@@ -75,13 +80,15 @@ try {
     await sql`
       INSERT INTO app_versions (version, build_number, status, message, updated_at)
       VALUES (${b.version}, ${b.build}, ${b.status}, ${b.message}, NOW())
-      ON CONFLICT (version) DO UPDATE SET
-        build_number = EXCLUDED.build_number,
-        status       = EXCLUDED.status,
-        message      = EXCLUDED.message,
-        updated_at   = NOW()
+      ON CONFLICT (version) DO NOTHING
     `;
-    console.log(`✓ ${b.version}  build=${b.build}  status=${b.status}`);
+    // An existing row is left exactly as it is: its status may be a block set in Admin.
+    const [row] = await sql`
+      UPDATE app_versions SET build_number = ${b.build}, updated_at = NOW()
+       WHERE version = ${b.version} AND build_number IS DISTINCT FROM ${b.build}
+      RETURNING version`;
+    const [now] = await sql`SELECT status FROM app_versions WHERE version = ${b.version}`;
+    console.log(`✓ ${b.version}  build=${b.build}  status=${now?.status}${now?.status !== b.status ? " (kept: already set)" : ""}${row ? " (build number refreshed)" : ""}`);
   }
 
   console.log("\nFinal table:");

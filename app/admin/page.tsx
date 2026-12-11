@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { outcomeUnknown, unknownOutcomeMessage, readAnswer, answerConfirms, answerError } from "@/lib/admin-outcome";
 import {
   AreaChart,
   Area,
@@ -85,20 +86,32 @@ function DownloadMasterSwitch() {
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
 
-  useEffect(() => {
-    fetch("/api/admin/settings")
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.error) throw new Error(d.error);
-        setEnabled(d.downloadsEnabled);
-        setMessage(d.downloadsMessage || "");
-      })
-      .catch((e) => setErr(e.message));
+  // What the server holds now (also after a save whose outcome is unknown, audit round 3m).
+  const load = useCallback(async () => {
+    try {
+      const r = await fetch("/api/admin/settings", { cache: "no-store" });
+      const d = await r.json();
+      if (!r.ok || d.error) throw new Error(d.error || `HTTP ${r.status}`);
+      // Only a readable answer is shown as the switch's state (round 3n).
+      if (typeof d.downloadsEnabled !== "boolean") throw new Error("the answer could not be read");
+      setEnabled(d.downloadsEnabled);
+      setMessage(d.downloadsMessage || "");
+      return true;
+    } catch (e) {
+      setErr((e as Error).message);
+      return false;
+    }
   }, []);
+
+  useEffect(() => {
+    const first = setTimeout(() => void load(), 0);
+    return () => clearTimeout(first);
+  }, [load]);
 
   async function save(next: boolean, msg?: string) {
     setSaving(true);
     setErr("");
+    const what = next ? "Turning downloads on" : "Pausing downloads";
     try {
       const res = await fetch("/api/admin/settings", {
         method: "PATCH",
@@ -108,12 +121,24 @@ function DownloadMasterSwitch() {
           ...(msg !== undefined ? { downloadsMessage: msg } : {}),
         }),
       });
-      const d = await res.json();
-      if (!res.ok) throw new Error(d.error || "Could not save");
-      setEnabled(d.downloadsEnabled);
-      setMessage(d.downloadsMessage || "");
+      const d = await readAnswer(res);
+      // Shown only from an answer that says what is now in effect (round 3n).
+      if (res.ok && answerConfirms(d) && typeof d?.downloadsEnabled === "boolean") {
+        setEnabled(d.downloadsEnabled);
+        setMessage(typeof d.downloadsMessage === "string" ? d.downloadsMessage : "");
+        return;
+      }
+      // A server error, or a 2xx whose body was lost (rounds 3m, 3n): it may have been saved. Reload the switch.
+      if (res.ok || outcomeUnknown(res.status)) {
+        const reloaded = await load();
+        setErr(unknownOutcomeMessage(what, answerError(res, d), reloaded, "The switch"));
+        return;
+      }
+      setErr(`${answerError(res, d)}. Nothing was changed.`);
     } catch (e) {
-      setErr((e as Error).message);
+      // No answer: it may have been saved anyway (audit round 3m).
+      const reloaded = await load();
+      setErr(unknownOutcomeMessage(what, (e as Error).message || "the network request failed", reloaded, "The switch"));
     } finally {
       setSaving(false);
     }

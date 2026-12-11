@@ -5,6 +5,19 @@ import { checkChatPass, issueChatPass, takeDailyBudget } from "@/lib/chat-guard"
 import { answerSupport, type ChatTurn } from "@/lib/support";
 import { llmConfigured, describeFailure } from "@/lib/llm";
 import { recordChatFailure, recordChatSuccess } from "@/lib/support-health";
+import { badJsonBody, readJsonObject } from "@/lib/request-guard";
+import { signAssistantTurn } from "@/lib/chat-turn-sign";
+
+/**
+ * Every answer goes back with `sig`, the site's signature over its exact
+ * text (lib/chat-turn-sign.ts, audit round 3), so a ticket can tell the
+ * assistant's real lines from ones typed into the transcript by hand.
+ */
+function answer(body: { answer: string; escalate: boolean; pass?: string | null }, init?: ResponseInit) {
+  const { pass, ...rest } = body;
+  const sig = signAssistantTurn(rest.answer);
+  return NextResponse.json({ ...rest, ...(sig ? { sig } : {}), ...(pass ? { pass } : {}) }, init);
+}
 
 /**
  * The support chat. Public, short messages only, nothing stored: the
@@ -30,15 +43,13 @@ export async function POST(request: Request) {
   }
   if (!llmConfigured()) {
     await recordChatFailure("ANTHROPIC_API_KEY is not set on the site.", false);
-    return NextResponse.json({ answer: "The assistant is not available right now. Use 'Talk to a person' and we will answer by email.", escalate: true });
+    return answer({ answer: "The assistant is not available right now. Use 'Talk to a person' and we will answer by email.", escalate: true });
   }
 
-  let body: { turns?: unknown; pass?: unknown; turnstileToken?: unknown };
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Malformed request." }, { status: 400 });
-  }
+  // A JSON object or a 400: `null`, an array or a bare value used to reach
+  // `body.pass` and give a 500 (audit round 3, Claude L1).
+  const body: { turns?: unknown; pass?: unknown; turnstileToken?: unknown } | null = await readJsonObject(request);
+  if (!body) return badJsonBody();
 
   // A chat pass, or a fresh human check that earns one. The pass is issued
   // ONLY when Cloudflare positively confirms the token (verified). Unlike the
@@ -64,7 +75,8 @@ export async function POST(request: Request) {
     if (!token) {
       return NextResponse.json({ error: "Please complete the quick human check, then send again.", needCheck: true }, { status: 401 });
     }
-    const check = await verifyTurnstile(token, ip);
+    // Only a token from the chat's own widget (app/support-chat.tsx, action "support-chat-ask").
+    const check = await verifyTurnstile(token, ip, { actions: ["support-chat-ask"] });
     if (!check.verified) {
       if (check.ok) {
         // ok without verified = Cloudflare could not be asked or answered oddly.
@@ -86,20 +98,20 @@ export async function POST(request: Request) {
 
   // Site-wide budget, counted only for a question that will really be sent.
   if (!(await takeDailyBudget())) {
-    return NextResponse.json({
+    return answer({
       answer: "The assistant has answered as many questions as it can today. Use 'Talk to a person' and we will reply by email.",
       escalate: true,
-      ...(pass ? { pass } : {}),
+      pass,
     });
   }
   try {
     const a = await answerSupport(turns);
     await recordChatSuccess();
-    return NextResponse.json({ ...a, ...(pass ? { pass } : {}) });
+    return answer({ ...a, pass });
   } catch (err) {
     console.error("[support-chat] failed:", err);
     const { reason, billing } = describeFailure(err);
     await recordChatFailure(reason, billing);
-    return NextResponse.json({ answer: "I could not answer just now. Use 'Talk to a person' and we will reply by email.", escalate: true, ...(pass ? { pass } : {}) });
+    return answer({ answer: "I could not answer just now. Use 'Talk to a person' and we will reply by email.", escalate: true, pass });
   }
 }

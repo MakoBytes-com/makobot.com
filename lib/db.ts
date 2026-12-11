@@ -1,5 +1,8 @@
 import postgres from "postgres";
 import { createHash, randomBytes } from "node:crypto";
+import { isStrictEmail } from "./email-address";
+import { describeAccountChange, type AccountChange } from "./account-notice";
+import { ensureSchema, type SchemaStep } from "./schema-ensure";
 
 function daysAgo(days: number): string {
   const d = new Date();
@@ -43,10 +46,46 @@ export function getDb() {
   return _sql;
 }
 
+/**
+ * A client with ONE connection of its own, outside the shared pool (audit
+ * round 3i), for work that must end by an absolute deadline
+ * (lib/db-deadline.ts): if the deadline passes in the middle of a
+ * transaction, the whole client is destroyed with end({ timeout: 0 }), so a
+ * connection in an unknown state is never handed back to the pool. The
+ * server rolls back whatever it had not committed. Same settings as getDb().
+ */
+export function dedicatedDb() {
+  if (process.env.VERCEL_ENV === "preview") throw new PreviewNoDatabaseError();
+  const url = process.env.DATABASE_URL;
+  if (!url) throw new Error("DATABASE_URL not set");
+  return postgres(url, { ssl: "require", prepare: false, max: 1, max_pipeline: 1, onnotice: () => {} });
+}
+
+type Sql = ReturnType<typeof getDb>;
+
+/**
+ * The steps for what schemaGaps() found missing, in the order given (tables
+ * before their columns and indexes). Audit round 3n: run-time DDL only runs
+ * for a real gap, on a connection of its own with capped lock waits
+ * (lib/schema-ensure.ts), never on the shared pool.
+ */
+function stepsFor(gaps: Set<string>, all: [string, (tx: Sql) => Promise<unknown>][]): SchemaStep[] {
+  return all.filter(([key]) => gaps.has(key)).map(([key, run]) => ({ what: key, run }));
+}
+
 // ─── SCHEMA SETUP ───
 export async function setupDatabase() {
   const sql = getDb();
-  await sql`
+  await ensureSchema(
+    sql,
+    "base tables",
+    {
+      relations: ["users", "license_keys", "downloads", "page_views", "events"],
+      columns: [["users", "avatar_type"], ["users", "avatar_data"], ["users", "is_verified"]],
+    },
+    (gaps) =>
+      stepsFor(gaps, [
+        ["relation:users", (tx) => tx`
     CREATE TABLE IF NOT EXISTS users (
       id SERIAL PRIMARY KEY,
       google_id VARCHAR(255) UNIQUE NOT NULL,
@@ -60,8 +99,8 @@ export async function setupDatabase() {
       github_username VARCHAR(100),
       created_at TIMESTAMP DEFAULT NOW()
     )
-  `;
-  await sql`
+  `],
+        ["relation:license_keys", (tx) => tx`
     CREATE TABLE IF NOT EXISTS license_keys (
       id SERIAL PRIMARY KEY,
       user_id INTEGER REFERENCES users(id),
@@ -71,8 +110,8 @@ export async function setupDatabase() {
       activated_at TIMESTAMP,
       created_at TIMESTAMP DEFAULT NOW()
     )
-  `;
-  await sql`
+  `],
+        ["relation:downloads", (tx) => tx`
     CREATE TABLE IF NOT EXISTS downloads (
       id SERIAL PRIMARY KEY,
       user_id INTEGER REFERENCES users(id),
@@ -82,8 +121,8 @@ export async function setupDatabase() {
       country VARCHAR(100),
       created_at TIMESTAMP DEFAULT NOW()
     )
-  `;
-  await sql`
+  `],
+        ["relation:page_views", (tx) => tx`
     CREATE TABLE IF NOT EXISTS page_views (
       id SERIAL PRIMARY KEY,
       path VARCHAR(500),
@@ -92,8 +131,8 @@ export async function setupDatabase() {
       ip VARCHAR(45),
       created_at TIMESTAMP DEFAULT NOW()
     )
-  `;
-  await sql`
+  `],
+        ["relation:events", (tx) => tx`
     CREATE TABLE IF NOT EXISTS events (
       id SERIAL PRIMARY KEY,
       type VARCHAR(100) NOT NULL,
@@ -102,12 +141,14 @@ export async function setupDatabase() {
       ip VARCHAR(45),
       created_at TIMESTAMP DEFAULT NOW()
     )
-  `;
+  `],
+        // Columns added to existing tables over time (not in the original schema).
+        ["column:users.avatar_type", (tx) => tx`ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_type VARCHAR(50)`],
+        ["column:users.avatar_data", (tx) => tx`ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_data BYTEA`],
+        ["column:users.is_verified", (tx) => tx`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_verified BOOLEAN DEFAULT FALSE`],
+      ]),
+  );
   await ensureSupportTicketsTable();
-  // Backfill columns added to existing tables over time (not in original schema).
-  await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_type VARCHAR(50)`;
-  await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_data BYTEA`;
-  await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_verified BOOLEAN DEFAULT FALSE`;
 }
 
 // ─── USERS ───
@@ -329,12 +370,29 @@ export async function findOrCreateUser(profile: {
       } else {
         const [taken] = await sql`SELECT id FROM users WHERE LOWER(email) = LOWER(${email}) AND id <> ${row.id}`;
         if (!taken) {
-          await sql`UPDATE users SET email = ${email} WHERE id = ${row.id}`;
-          row.email = email;
+          // The account's email and this identity's marker (email_at_link,
+          // which says it is the identity that carries the account's email)
+          // change together or not at all (audit round 3): a crash between two
+          // separate writes left them disagreeing, and every later email
+          // change failed the carriesEmail test above for ever. An identity
+          // found by its row must still be there and still this account's;
+          // otherwise nothing changes. (A legacy match may have no identity
+          // row yet, if recording it failed above; it carries the email by
+          // being the account's first method.) If user_identities cannot be
+          // written at all, the email waits; sign-in itself is never stopped
+          // by it (the round 1c fail-safe).
           try {
-            await sql`UPDATE user_identities SET email_at_link = ${email}, email_trusted = TRUE WHERE provider = ${profile.provider} AND provider_account_id = ${profile.accountId}`;
+            await sql.begin(async (tx) => {
+              await tx`UPDATE users SET email = ${email} WHERE id = ${row!.id}`;
+              const marked = await tx`UPDATE user_identities SET email_at_link = ${email}, email_trusted = TRUE
+                        WHERE provider = ${profile.provider} AND provider_account_id = ${profile.accountId} AND user_id = ${row!.id}
+                        RETURNING user_id`;
+              if (!marked.length && linkedBy === "identity") throw new Error("this sign-in method is no longer linked to the account");
+            });
+            row.email = email;
           } catch (err) {
-            identityTableFailed("recording a new email", err);
+            // Nothing changed; the sign-in goes on with the old email, and the next sign-in tries again.
+            console.error(`[auth] could not record the new email for user ${row.id}; the account keeps its old one for now:`, err);
           }
         } else {
           console.error(`[auth] ${profile.provider} sign-in for user ${row.id} reports an email that user ${taken.id} already holds; both accounts left unchanged, signed in as user ${row.id}`);
@@ -782,6 +840,8 @@ export async function linkIdentityToUser(a: {
   emailTrusted: boolean;
 }): Promise<LinkOutcome> {
   const sql = getDb();
+  // The account's notice is saved in the same transaction as the link (round 3l).
+  await ensureNotificationOutboxTable();
   return sql.begin(async (tx) => {
     // Same lock as unlink and owner promotion: a link and an unlink of the
     // same account are applied one after the other.
@@ -800,6 +860,7 @@ export async function linkIdentityToUser(a: {
       return owner && Number(owner.user_id) === a.userId ? ("already" as const) : ("taken" as const);
     }
     if (legacyOwner) return "already" as const; // was the account's first identity, now recorded
+    await queueAccountNoticesTx(tx as unknown as ReturnType<typeof getDb>, a.userId, { kind: "linked", provider: a.provider });
     return "linked" as const;
   }) as Promise<LinkOutcome>;
 }
@@ -816,6 +877,8 @@ export type UnlinkOutcome = "unlinked" | "last" | "not-found";
 export async function unlinkIdentity(userId: number, provider: SignInProvider, accountId: string): Promise<UnlinkOutcome> {
   const sql = getDb();
   await ensureSettingsTable();
+  // The account's notice is saved in the same transaction as the unlink (round 3l).
+  await ensureNotificationOutboxTable();
   const key = `${provider}:${accountId}`;
   return sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtext('makobot.owner-bindings'))`;
@@ -842,6 +905,7 @@ export async function unlinkIdentity(userId: number, provider: SignInProvider, a
       changed = true;
     }
     if (changed) await saveOwnerBindings(tx, bindings, userId);
+    await queueAccountNoticesTx(tx as unknown as ReturnType<typeof getDb>, userId, { kind: "unlinked", provider });
     console.log(`[auth] UNLINKED ${key} from user ${userId}.`);
     return "unlinked" as const;
   }) as Promise<UnlinkOutcome>;
@@ -922,6 +986,26 @@ export async function getAllUsers(limit = 100, offset = 0) {
   `;
 }
 
+/**
+ * One account for Admin > Users, same columns as getAllUsers, however old
+ * (audit round 3n: a link from Admin > Support to "user N" must find it even
+ * when it is not among the newest the list loads). Null when there is none.
+ */
+export async function getUserForAdmin(id: number) {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT
+      u.id, u.google_id, u.email, u.name, u.avatar_url, u.is_admin,
+      u.created_at, u.username, u.display_name, u.github_username,
+      u.is_verified,
+      (SELECT COUNT(*) FROM license_keys WHERE user_id = u.id) as key_count,
+      (SELECT COUNT(*) FROM downloads WHERE user_id = u.id) as download_count
+    FROM users u
+    WHERE u.id = ${id}
+  `;
+  return rows[0] ?? null;
+}
+
 export async function getUserCount() {
   const sql = getDb();
   const rows = await sql`SELECT COUNT(*) as count FROM users`;
@@ -936,14 +1020,19 @@ export type PromoteResult = "ok" | "missing" | "not-admin";
  * (audit round 2: a promotion racing a delete or a demotion is applied
  * strictly before or after it, never in between).
  */
-export async function setUserAdmin(userId: number, isAdmin: true, actorId: number): Promise<PromoteResult> {
+export async function setUserAdmin(userId: number, isAdmin: true, actorId: number, notice?: NoticeInput): Promise<PromoteResult> {
   const sql = getDb();
+  // The owner's notice (round 3j) and the account's own (round 3l) are saved in the same transaction as the change.
+  await ensureNotificationOutboxTable();
   return sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtext('makobot.admin-membership'))`;
     const [actor] = await tx`SELECT is_admin FROM users WHERE id = ${actorId}`;
     if (!actor?.is_admin) return "not-admin" as const;
     // Any change to admin rights signs out the account's existing sessions (round 1g).
     const rows = await tx`UPDATE users SET is_admin = ${isAdmin}, session_version = session_version + 1 WHERE id = ${userId} RETURNING id`;
+    if (rows.length && notice) await insertNoticeTx(tx as unknown as ReturnType<typeof getDb>, notice);
+    // The owner hears of it from the admin-action notice when there is one (it names who did it).
+    if (rows.length) await queueAccountNoticesTx(tx as unknown as ReturnType<typeof getDb>, userId, { kind: "admin-granted" }, { ownerCopy: !notice });
     return rows.length > 0 ? ("ok" as const) : ("missing" as const);
   }) as Promise<PromoteResult>;
 }
@@ -955,8 +1044,14 @@ export async function setUserAdmin(userId: number, isAdmin: true, actorId: numbe
  * such account exists.
  */
 export async function bumpSessionVersion(userId: number): Promise<boolean> {
-  const rows = await getDb()`UPDATE users SET session_version = session_version + 1 WHERE id = ${userId} RETURNING id`;
-  return rows.length > 0;
+  // The account's notice is saved in the same transaction as the sign-out (round 3l).
+  await ensureNotificationOutboxTable();
+  return getDb().begin(async (tx) => {
+    const rows = await tx`UPDATE users SET session_version = session_version + 1 WHERE id = ${userId} RETURNING id`;
+    if (!rows.length) return false;
+    await queueAccountNoticesTx(tx as unknown as ReturnType<typeof getDb>, userId, { kind: "signed-out-everywhere" });
+    return true;
+  }) as Promise<boolean>;
 }
 
 export type DemoteResult = "ok" | "self" | "missing" | "last-admin" | "not-admin";
@@ -969,9 +1064,11 @@ export type DemoteResult = "ok" | "self" | "missing" | "last-admin" | "not-admin
  * (audit round 1b). The lock is released at COMMIT, so it is safe behind
  * Supabase's transaction pooler.
  */
-export async function demoteAdmin(targetId: number, actorId: number): Promise<DemoteResult> {
+export async function demoteAdmin(targetId: number, actorId: number, notice?: NoticeInput): Promise<DemoteResult> {
   if (targetId === actorId) return "self";
   const sql = getDb();
+  // The owner's notice (round 3j) and the account's own (round 3l) are saved in the same transaction as the change, and only when rights were removed.
+  await ensureNotificationOutboxTable();
   return sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtext('makobot.admin-membership'))`;
     // Re-checked under the lock: an admin demoted a moment ago by someone
@@ -985,6 +1082,8 @@ export async function demoteAdmin(targetId: number, actorId: number): Promise<De
     if (Number(n) <= 1) return "last-admin" as const;
     // The demoted admin's existing sessions end now, not at their next sign-in (round 1g).
     await tx`UPDATE users SET is_admin = FALSE, session_version = session_version + 1 WHERE id = ${targetId}`;
+    if (notice) await insertNoticeTx(tx as unknown as ReturnType<typeof getDb>, notice);
+    await queueAccountNoticesTx(tx as unknown as ReturnType<typeof getDb>, targetId, { kind: "admin-removed" }, { ownerCopy: !notice });
     return "ok" as const;
   }) as Promise<DemoteResult>;
 }
@@ -1013,9 +1112,11 @@ export type DeleteUserResult =
   | { ok: true; email: string; keysRevoked: number; downloadsDetached: number }
   | { ok: false; reason: "missing" | "admin" | "not-admin" | "self" };
 
-export async function deleteUser(userId: number, actorId: number): Promise<DeleteUserResult> {
+export async function deleteUser(userId: number, actorId: number, notice?: (keysRevoked: number) => NoticeInput): Promise<DeleteUserResult> {
   if (userId === actorId) return { ok: false, reason: "self" };
   const sql = getDb();
+  // The admin's notice is saved in the same transaction as the delete (audit round 3j).
+  if (notice) await ensureNotificationOutboxTable();
 
   return sql.begin(async (tx) => {
     // Admins are never deleted (demote first). Checked HERE, under the lock
@@ -1103,9 +1204,17 @@ export async function deleteUser(userId: number, actorId: number): Promise<Delet
          OR (jsonb_typeof(data) = 'object' AND lower(data->>'email') = (SELECT lower(email) FROM users WHERE id = ${userId}))
     `;
 
+    // The account's own copies of account-change emails hold its address
+    // (round 3l): they go with it. The owner's copies name only "user N".
+    const [{ outbox }] = await tx`SELECT to_regclass('notification_outbox') IS NOT NULL AS outbox`;
+    if (outbox) {
+      await tx`DELETE FROM notification_outbox WHERE kind = 'account_change' AND recipient IS NOT NULL AND details->>'userId' = ${String(userId)}`;
+    }
+
     // Revoke the licence, then remove the person.
     await tx`DELETE FROM license_keys WHERE user_id = ${userId}`;
     await tx`DELETE FROM users        WHERE id = ${userId}`;
+    if (notice) await insertNoticeTx(tx as unknown as ReturnType<typeof getDb>, notice(before[0].keys as number));
 
     return {
       ok: true as const,
@@ -1143,15 +1252,18 @@ function oncePerInstance(make: () => Promise<void>): () => Promise<void> {
 // a build. This is read per-request straight from Postgres.
 
 export const ensureSettingsTable = oncePerInstance(async () => {
-  const sql = getDb();
-  await sql`
+  await ensureSchema(getDb(), "site_settings", { relations: ["site_settings"] }, (gaps) =>
+    stepsFor(gaps, [
+      ["relation:site_settings", (tx) => tx`
     CREATE TABLE IF NOT EXISTS site_settings (
       key VARCHAR(100) PRIMARY KEY,
       value TEXT NOT NULL,
       updated_at TIMESTAMP DEFAULT NOW(),
       updated_by INTEGER
     )
-  `;
+  `],
+    ]),
+  );
 });
 
 export async function getSetting(key: string): Promise<string | null> {
@@ -1187,8 +1299,9 @@ export async function setSetting(key: string, value: string, userId?: number | n
 // search_path on schema "makobot" in the Mako Logics project.
 
 export const ensureWaitlistTable = oncePerInstance(async () => {
-  const sql = getDb();
-  await sql`
+  await ensureSchema(getDb(), "release_waitlist", { relations: ["release_waitlist"] }, (gaps) =>
+    stepsFor(gaps, [
+      ["relation:release_waitlist", (tx) => tx`
     CREATE TABLE IF NOT EXISTS release_waitlist (
       id SERIAL PRIMARY KEY,
       email VARCHAR(255) UNIQUE NOT NULL,
@@ -1196,7 +1309,9 @@ export const ensureWaitlistTable = oncePerInstance(async () => {
       ip_prefix VARCHAR(64),
       created_at TIMESTAMP DEFAULT NOW()
     )
-  `;
+  `],
+    ]),
+  );
 });
 
 /** Adds an email to the waitlist. Returns false when it was already on it. */
@@ -1271,6 +1386,23 @@ export async function createLicenseKey(userId: number, key: string, tier = "free
     RETURNING *
   `;
   return result[0];
+}
+
+/**
+ * The account's key, made once (audit round 3, Claude L5). Check and insert
+ * run in one transaction under a per-account advisory lock, so two requests
+ * at once (a double click) give the same key instead of two. `created` says
+ * whether this call made it.
+ */
+export async function getOrCreateLicenseKey(userId: number, makeKey: () => string, tier = "free") {
+  const sql = getDb();
+  return sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext('makobot.license-key'), ${userId})`;
+    const [existing] = await tx`SELECT * FROM license_keys WHERE user_id = ${userId} ORDER BY created_at DESC LIMIT 1`;
+    if (existing) return { record: existing, created: false };
+    const [record] = await tx`INSERT INTO license_keys (user_id, key, tier) VALUES (${userId}, ${makeKey()}, ${tier}) RETURNING *`;
+    return { record, created: true };
+  });
 }
 
 export async function getKeyByUserId(userId: number) {
@@ -1352,7 +1484,17 @@ export async function getActiveKeyCount() {
 }
 
 /** Returns false when no such key exists. */
-export async function updateKeyStatus(keyId: number, status: string): Promise<boolean> {
+export async function updateKeyStatus(keyId: number, status: string, notice?: NoticeInput): Promise<boolean> {
+  if (notice) {
+    // With the admin's notice in the same transaction (audit round 3j): both saved, or neither.
+    await ensureNotificationOutboxTable();
+    return getDb().begin(async (tx) => {
+      const t = tx as unknown as ReturnType<typeof getDb>;
+      const done = (await t`UPDATE license_keys SET status = ${status} WHERE id = ${keyId} RETURNING id`).length > 0;
+      if (done) await insertNoticeTx(t, notice);
+      return done;
+    }) as Promise<boolean>;
+  }
   const sql = getDb();
   return (await sql`UPDATE license_keys SET status = ${status} WHERE id = ${keyId} RETURNING id`).length > 0;
 }
@@ -1552,8 +1694,13 @@ export async function getUniqueVisitors(days = 30) {
 // Used to disable a bad build remotely without revoking signatures.
 
 export const ensureAppVersionsTable = oncePerInstance(async () => {
-  const sql = getDb();
-  await sql`
+  await ensureSchema(
+    getDb(),
+    "app_versions",
+    { relations: ["app_versions"], constraints: [["app_versions", "app_versions_status_chk", "blocked"]] },
+    (gaps) =>
+      stepsFor(gaps, [
+        ["relation:app_versions", (tx) => tx`
     CREATE TABLE IF NOT EXISTS app_versions (
       version VARCHAR(50) PRIMARY KEY,
       build_number INTEGER NOT NULL,
@@ -1562,16 +1709,14 @@ export const ensureAppVersionsTable = oncePerInstance(async () => {
       released_at TIMESTAMP DEFAULT NOW(),
       updated_at TIMESTAMP DEFAULT NOW()
     )
-  `;
-  // Constraint on status — Postgres won't enforce enum-like values otherwise.
-  await sql`
-    DO $$ BEGIN
-      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'app_versions_status_chk') THEN
-        ALTER TABLE app_versions ADD CONSTRAINT app_versions_status_chk
-          CHECK (status IN ('ok', 'deprecated', 'blocked'));
-      END IF;
-    END $$
-  `;
+  `],
+        // Constraint on status: Postgres won't enforce enum-like values otherwise.
+        ["constraint:app_versions.app_versions_status_chk", async (tx) => {
+          await tx`ALTER TABLE app_versions DROP CONSTRAINT IF EXISTS app_versions_status_chk`;
+          await tx`ALTER TABLE app_versions ADD CONSTRAINT app_versions_status_chk CHECK (status IN ('ok', 'deprecated', 'blocked'))`;
+        }],
+      ]),
+  );
 });
 
 export async function getAppVersionStatus(version: string) {
@@ -1604,23 +1749,35 @@ export async function listAppVersions() {
   `;
 }
 
-export async function upsertAppVersion(opts: {
+/**
+ * Admin > Versions "Register Version": adds a version that is not there yet.
+ * One that already exists is left exactly as it is and false is returned
+ * (audit round 3): registering again used to overwrite its status with
+ * "ok", silently lifting a block. Status changes go through
+ * setAppVersionStatus (the Mark OK / Deprecate / Block buttons).
+ */
+export async function insertAppVersion(opts: {
   version: string;
   buildNumber: number;
   status?: "ok" | "deprecated" | "blocked";
   message?: string | null;
-}) {
+  /** The admin's notice, saved in the same transaction (audit round 3j). */
+  notice?: NoticeInput;
+}): Promise<boolean> {
   const sql = getDb();
   const status = opts.status || "ok";
-  await sql`
-    INSERT INTO app_versions (version, build_number, status, message, updated_at)
-    VALUES (${opts.version}, ${opts.buildNumber}, ${status}, ${opts.message ?? null}, NOW())
-    ON CONFLICT (version) DO UPDATE SET
-      build_number = EXCLUDED.build_number,
-      status = EXCLUDED.status,
-      message = EXCLUDED.message,
-      updated_at = NOW()
-  `;
+  if (opts.notice) await ensureNotificationOutboxTable();
+  return sql.begin(async (tx) => {
+    const t = tx as unknown as ReturnType<typeof getDb>;
+    const rows = await t`
+      INSERT INTO app_versions (version, build_number, status, message, updated_at)
+      VALUES (${opts.version}, ${opts.buildNumber}, ${status}, ${opts.message ?? null}, NOW())
+      ON CONFLICT (version) DO NOTHING
+      RETURNING version
+    `;
+    if (rows.length && opts.notice) await insertNoticeTx(t, opts.notice);
+    return rows.length > 0;
+  }) as Promise<boolean>;
 }
 
 /**
@@ -1648,15 +1805,25 @@ export async function setAppVersionStatus(
   version: string,
   status: "ok" | "deprecated" | "blocked",
   message?: string | null,
-) {
+  notice?: NoticeInput,
+): Promise<boolean> {
   const sql = getDb();
-  await sql`
-    UPDATE app_versions
-    SET status = ${status},
-        message = ${message ?? null},
-        updated_at = NOW()
-    WHERE version = ${version}
-  `;
+  if (notice) await ensureNotificationOutboxTable();
+  return sql.begin(async (tx) => {
+    const t = tx as unknown as ReturnType<typeof getDb>;
+    const rows = await t`
+      UPDATE app_versions
+      SET status = ${status},
+          message = ${message ?? null},
+          updated_at = NOW()
+      WHERE version = ${version}
+      RETURNING version
+    `;
+    // The admin's notice in the same transaction (audit round 3j).
+    if (rows.length && notice) await insertNoticeTx(t, notice);
+    // False when no such version exists, so the admin is told rather than shown success (audit round 3).
+    return rows.length > 0;
+  }) as Promise<boolean>;
 }
 
 // ─── UPDATE EVENTS / TELEMETRY ───
@@ -1674,8 +1841,9 @@ let supportTableReady: Promise<void> | null = null;
 export function ensureSupportTicketsTable(): Promise<void> {
   if (!supportTableReady) {
     supportTableReady = (async () => {
-      const sql = getDb();
-      await sql`
+      await ensureSchema(getDb(), "support_tickets", { relations: ["support_tickets", "support_tickets_status_idx"] }, (gaps) =>
+        stepsFor(gaps, [
+          ["relation:support_tickets", (tx) => tx`
         CREATE TABLE IF NOT EXISTS support_tickets (
           id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
           user_id     INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -1691,16 +1859,24 @@ export function ensureSupportTicketsTable(): Promise<void> {
           created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           -- Owner-alert delivery, per ticket. An existing table gets these
-          -- from db/migrations/20261211_support_ticket_alert_state.sql.
-          alert_state         TEXT NOT NULL DEFAULT 'sent' CHECK (alert_state IN ('pending','sent')),
+          -- from db/migrations/20261211_support_ticket_alert_state.sql,
+          -- 20261212_support_alert_failed_state.sql and
+          -- 20261214_support_alert_delivery.sql; delivery_checked_at from
+          -- 20261215_support_delivery_checked_at.sql.
+          alert_state         TEXT NOT NULL DEFAULT 'sent' CHECK (alert_state IN ('pending','sent','failed')),
           alert_attempts      INTEGER NOT NULL DEFAULT 0,
           alert_next_at       TIMESTAMPTZ,
           alert_claimed_until TIMESTAMPTZ,
           alert_last_error    TEXT,
-          alerted_at          TIMESTAMPTZ
+          alerted_at          TIMESTAMPTZ,
+          alert_message_id    TEXT,
+          alert_delivery      TEXT CHECK (alert_delivery IS NULL OR alert_delivery IN ('delivered','accepted','bounced','unconfirmed')),
+          delivery_checked_at TIMESTAMPTZ
         )
-      `;
-      await sql`CREATE INDEX IF NOT EXISTS support_tickets_status_idx ON support_tickets (status, created_at DESC)`;
+      `],
+          ["relation:support_tickets_status_idx", (tx) => tx`CREATE INDEX IF NOT EXISTS support_tickets_status_idx ON support_tickets (status, created_at DESC)`],
+        ]),
+      );
     })().catch((err) => {
       supportTableReady = null; // try again on the next call rather than caching a failure
       throw err;
@@ -1710,8 +1886,13 @@ export function ensureSupportTicketsTable(): Promise<void> {
 }
 
 export const ensureUpdateEventsTable = oncePerInstance(async () => {
-  const sql = getDb();
-  await sql`
+  await ensureSchema(
+    getDb(),
+    "update_events",
+    { relations: ["update_events", "idx_update_events_created_at", "idx_update_events_license_key"] },
+    (gaps) =>
+      stepsFor(gaps, [
+        ["relation:update_events", (tx) => tx`
     CREATE TABLE IF NOT EXISTS update_events (
       id SERIAL PRIMARY KEY,
       from_version VARCHAR(50),
@@ -1721,9 +1902,11 @@ export const ensureUpdateEventsTable = oncePerInstance(async () => {
       user_agent TEXT,
       created_at TIMESTAMP DEFAULT NOW()
     )
-  `;
-  await sql`CREATE INDEX IF NOT EXISTS idx_update_events_created_at ON update_events (created_at DESC)`;
-  await sql`CREATE INDEX IF NOT EXISTS idx_update_events_license_key ON update_events (license_key)`;
+  `],
+        ["relation:idx_update_events_created_at", (tx) => tx`CREATE INDEX IF NOT EXISTS idx_update_events_created_at ON update_events (created_at DESC)`],
+        ["relation:idx_update_events_license_key", (tx) => tx`CREATE INDEX IF NOT EXISTS idx_update_events_license_key ON update_events (license_key)`],
+      ]),
+  );
 });
 
 /**
@@ -1790,4 +1973,131 @@ export async function getSignupsPerDay(days = 30) {
     GROUP BY DATE(created_at)
     ORDER BY date ASC
   `;
+}
+
+// ─── NOTIFICATION OUTBOX (audit round 3j) ───
+//
+// The owner's notification emails (Help chat outage alerts, admin-action
+// notices), one row each with its own frozen details. Written in the SAME
+// transaction as whatever caused it (an admin action, a recorded outage), then
+// sent, retried and checked for delivery by lib/outbox.ts. Same definition as
+// db/migrations/20261216_notification_outbox.sql, created here on first use
+// so a database without the migration still works.
+
+export type NoticeKind = "chat_outage" | "admin_action" | "account_change";
+
+/** One notification to queue: what kind, its subject, and the details it is rendered from (frozen). */
+export interface NoticeInput {
+  kind: NoticeKind;
+  subject: string;
+  details: Record<string, unknown>;
+  /** Chat-outage alerts: the outage episode it reports. */
+  outageId?: string | null;
+  /** Optional: a second insert with the same key is ignored (never two rows for one event). */
+  dedupeKey?: string | null;
+  /** Round 3l: where it goes when not to the owner (an account's own copy of an account-change notice). */
+  recipient?: string | null;
+}
+
+export const ensureNotificationOutboxTable = oncePerInstance(async () => {
+  // Audit round 3n: the catalog first. A database with 20261216 + 20261217
+  // applied runs NO DDL here (before, every cold instance ran ENABLE ROW LEVEL
+  // SECURITY, an ACCESS EXCLUSIVE lock, on the shared pool).
+  await ensureSchema(
+    getDb(),
+    "notification_outbox",
+    {
+      relations: ["notification_outbox", "notification_outbox_due_idx", "notification_outbox_accepted_idx", "notification_outbox_outage_idx"],
+      // Round 3l, as db/migrations/20261217_notification_outbox_accounts.sql: a recipient of its own, and the 'account_change' kind.
+      columns: [["notification_outbox", "recipient"]],
+      constraints: [["notification_outbox", "notification_outbox_kind_check", "account_change"]],
+      rls: ["notification_outbox"],
+    },
+    (gaps) =>
+      stepsFor(gaps, [
+        ["relation:notification_outbox", (tx) => tx`
+    CREATE TABLE IF NOT EXISTS notification_outbox (
+      id                  BIGSERIAL   PRIMARY KEY,
+      kind                TEXT        NOT NULL CHECK (kind IN ('chat_outage', 'admin_action')),
+      outage_id           TEXT,
+      dedupe_key          TEXT        UNIQUE,
+      subject             TEXT        NOT NULL,
+      details             JSONB       NOT NULL DEFAULT '{}'::jsonb,
+      status              TEXT        NOT NULL DEFAULT 'pending'
+                                      CHECK (status IN ('pending', 'claimed', 'sent', 'accepted', 'delivered', 'failed', 'acknowledged')),
+      failure             TEXT        CHECK (failure IS NULL OR failure IN ('bounced', 'gave_up', 'unconfirmed')),
+      attempts            INTEGER     NOT NULL DEFAULT 0,
+      next_attempt_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      claim_token         UUID,
+      claimed_until       TIMESTAMPTZ,
+      message_id          TEXT,
+      last_error          TEXT,
+      created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      sent_at             TIMESTAMPTZ,
+      outcome_at          TIMESTAMPTZ,
+      delivery_checked_at TIMESTAMPTZ,
+      acknowledged_by     TEXT,
+      acknowledged_at     TIMESTAMPTZ,
+      updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `],
+        ["relation:notification_outbox_due_idx", (tx) => tx`CREATE INDEX IF NOT EXISTS notification_outbox_due_idx ON notification_outbox (next_attempt_at, id) WHERE status IN ('pending', 'claimed')`],
+        ["relation:notification_outbox_accepted_idx", (tx) => tx`CREATE INDEX IF NOT EXISTS notification_outbox_accepted_idx ON notification_outbox (delivery_checked_at NULLS FIRST, id) WHERE status = 'accepted'`],
+        ["relation:notification_outbox_outage_idx", (tx) => tx`CREATE INDEX IF NOT EXISTS notification_outbox_outage_idx ON notification_outbox (outage_id, id) WHERE kind = 'chat_outage'`],
+        ["rls:notification_outbox", (tx) => tx`ALTER TABLE notification_outbox ENABLE ROW LEVEL SECURITY`],
+        ["column:notification_outbox.recipient", (tx) => tx`ALTER TABLE notification_outbox ADD COLUMN IF NOT EXISTS recipient TEXT`],
+        ["constraint:notification_outbox.notification_outbox_kind_check", async (tx) => {
+          await tx`ALTER TABLE notification_outbox DROP CONSTRAINT IF EXISTS notification_outbox_kind_check`;
+          await tx`ALTER TABLE notification_outbox ADD CONSTRAINT notification_outbox_kind_check CHECK (kind IN ('chat_outage', 'admin_action', 'account_change'))`;
+        }],
+      ]),
+  );
+});
+
+/**
+ * Queue a notification inside the caller's transaction `tx`, so it is saved
+ * exactly when the action it reports is (both or neither). True when a row
+ * was added (false: one with the same dedupe key is already there).
+ */
+export async function insertNoticeTx(tx: ReturnType<typeof getDb>, n: NoticeInput): Promise<boolean> {
+  const rows = await tx`
+    INSERT INTO notification_outbox (kind, outage_id, dedupe_key, subject, details, recipient)
+    VALUES (${n.kind}, ${n.outageId ?? null}, ${n.dedupeKey ?? null}, ${n.subject.slice(0, 300)}, ${tx.json(n.details as never)}, ${n.recipient ?? null})
+    ON CONFLICT (dedupe_key) DO NOTHING
+    RETURNING id`;
+  return rows.length > 0;
+}
+
+/**
+ * Queue the "something changed on your account" emails (round 3l) inside the
+ * change's own transaction `tx`, so they exist exactly when the change does:
+ *   - the account's own copy, to its own address (never a placeholder or a
+ *     malformed one);
+ *   - the owner's copy (ALERT_EMAIL, read when it is sent) when the account
+ *     is an admin's, unless `ownerCopy` is false (admin rights given or
+ *     removed: the admin-action notice already tells the owner, and who did it).
+ * Sent, retried and checked for delivery from the outbox (lib/outbox.ts).
+ * Returns how many rows were queued.
+ */
+export async function queueAccountNoticesTx(
+  tx: ReturnType<typeof getDb>,
+  userId: number,
+  change: AccountChange,
+  opts: { ownerCopy?: boolean } = {},
+): Promise<number> {
+  const [user] = await tx`SELECT id, email, is_admin FROM users WHERE id = ${userId}`;
+  if (!user) return 0;
+  const { title } = describeAccountChange(change);
+  const subject = `[makobot.com] ${title}`;
+  const details = { change, at: new Date().toISOString(), userId };
+  let n = 0;
+  const own = String(user.email ?? "").trim();
+  if (own && !isUnverifiedPlaceholderEmail(own) && isStrictEmail(own)) {
+    if (await insertNoticeTx(tx, { kind: "account_change", subject, details, recipient: own.toLowerCase() })) n++;
+  }
+  const adminChange = change.kind === "admin-granted" || change.kind === "admin-removed";
+  if (opts.ownerCopy !== false && (user.is_admin === true || adminChange)) {
+    if (await insertNoticeTx(tx, { kind: "account_change", subject, details })) n++;
+  }
+  return n;
 }

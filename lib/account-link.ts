@@ -1,5 +1,5 @@
 import { consumeLinkIntent, linkIdentityToUser, LINK_INTENT_TOKEN_RX, type SignInProvider } from "./db";
-import { scheduleNotice } from "./account-notice";
+import { sendNoticesSoon } from "./admin-notice";
 
 /**
  * Linking another sign-in method on purpose (audit round 1e). The flow:
@@ -90,8 +90,9 @@ export async function completeLink(a: {
     }
     if (outcome === "no-account") return "failed";
     console.log(`[auth] LINK ${outcome === "linked" ? "ADDED" : "ALREADY PRESENT"}: ${key} on user ${a.sessionUserId}.`);
-    // The account's own email (and ALERT_EMAIL for an admin) hears about it (audit round 2, M3).
-    if (outcome === "linked") scheduleNotice(a.sessionUserId, { kind: "linked", provider: a.provider });
+    // The account's own email (and ALERT_EMAIL for an admin) hears about it (audit round 2, M3): queued in
+    // the link's own transaction (round 3l, lib/db.ts queueAccountNoticesTx), sent now and retried by the cron.
+    if (outcome === "linked") sendNoticesSoon();
     return outcome;
   } catch (err) {
     console.error(`[auth] LINK FAILED for user ${a.sessionUserId} (${key}):`, err);

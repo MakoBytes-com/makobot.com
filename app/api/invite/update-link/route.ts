@@ -1,3 +1,4 @@
+import { readJsonFields } from "@/lib/request-guard";
 import { NextRequest, NextResponse } from "next/server";
 import { rateLimit, ipOf } from "@/lib/ratelimit";
 import { presignGet } from "@/lib/r2";
@@ -19,7 +20,7 @@ export async function POST(req: NextRequest) {
   const ip = ipOf(req) ?? "unknown";
   if (!rateLimit(`invite-update:${ip}`, 10, 60_000).ok) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
 
-  const body = await req.json().catch(() => ({}));
+  const body = await readJsonFields(req);
   const key = typeof body.key === "string" ? body.key.slice(0, 60) : "";
   const installId = typeof body.installId === "string" ? body.installId : "";
   if (!looksLikeKey(key) || !ID_RX.test(installId)) return NextResponse.json({ error: "Bad request" }, { status: 400 });

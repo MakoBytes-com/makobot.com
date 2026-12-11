@@ -34,6 +34,36 @@ export async function readJsonObject(req: Request): Promise<Record<string, unkno
 }
 
 /** The 400 for a body that is not a JSON object. */
+/**
+ * For public routes that check every field themselves and answer a bad body
+ * their own way: the body when it is a JSON object, otherwise an empty object
+ * (audit round 3, Claude L1). `req.json().catch(() => ({}))` let a body of
+ * `null` through, and the first `body.x` then gave a 500.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- each field is type-checked where it is read
+export async function readJsonFields(req: Request): Promise<Record<string, any>> {
+  return (await readJsonObject(req)) ?? {};
+}
+
+/**
+ * `?limit=` and `?offset=` for the admin lists (audit round 3, Claude L6):
+ * whole numbers only, limit 1 to 500 (default 100), offset 0 or more
+ * (default 0). Anything else is null, which the route answers with 400,
+ * instead of NaN reaching SQL and coming back as a 500.
+ */
+export function readPaging(url: string): { limit: number; offset: number } | null {
+  const q = new URL(url).searchParams;
+  const num = (v: string | null, dflt: number) => (v === null || v === "" ? dflt : /^\d{1,9}$/.test(v) ? Number(v) : NaN);
+  const limit = num(q.get("limit"), 100);
+  const offset = num(q.get("offset"), 0);
+  if (!Number.isInteger(limit) || !Number.isInteger(offset) || limit < 1 || offset < 0) return null;
+  return { limit: Math.min(limit, 500), offset };
+}
+
+export function badPaging() {
+  return NextResponse.json({ error: "limit and offset must be whole numbers (limit 1 to 500)." }, { status: 400 });
+}
+
 export function badJsonBody() {
   return NextResponse.json({ error: "Malformed request: send a JSON object." }, { status: 400 });
 }

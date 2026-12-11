@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { ensureAppVersionsTable, registerAppVersion } from "@/lib/db";
+import { readJsonFields } from "@/lib/request-guard";
 
 // Secret-gated version registration for the publish pipeline.
 //
@@ -33,7 +34,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const body = await req.json();
+    const body = await readJsonFields(req);
     const version = String(body.version || "").trim();
     const buildNumber = parseInt(body.buildNumber);
     if (!version || !Number.isFinite(buildNumber)) {

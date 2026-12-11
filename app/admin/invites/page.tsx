@@ -1,6 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { needsReauth, ReauthButton } from "../reauth";
+import { outcomeUnknown, unknownOutcomeMessage, readAnswer, answerConfirms, answerError } from "@/lib/admin-outcome";
+import { parseMinBuild, MIN_BUILD_ERROR } from "@/lib/min-build";
 
 // MakoBot invitations: who is invited, which copies are checking in, which
 // builds they may install, and the switches (one person, or everyone).
@@ -40,17 +43,23 @@ export default function AdminInvitesPage() {
   const [made, setMade] = useState<{ name: string; email: string | null; key: string; link: string } | null>(null);
   const [form, setForm] = useState({ name: "", email: "", note: "" });
   const [loadedAt, setLoadedAt] = useState<number>(0);
+  // Actions that cut someone off need a sign-in from the last 10 minutes (audit round 3, Claude M2).
+  const [reauthFor, setReauthFor] = useState("");
 
-  const load = useCallback(async () => {
+  // True only when the page's data was read from the server just now (round 3n).
+  const load = useCallback(async (): Promise<boolean> => {
     try {
       const r = await fetch("/api/admin/invites", { cache: "no-store" });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      if (!Array.isArray(j?.invites)) throw new Error("the answer could not be read");
       setData(j);
       setLoadError("");
       setLoadedAt(Date.now());
+      return true;
     } catch (e) {
       setLoadError((e as Error).message);
+      return false;
     }
   }, []);
 
@@ -67,12 +76,30 @@ export default function AdminInvitesPage() {
     setBusy(label);
     try {
       const r = await fetch("/api/admin/invites", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
-      await load();
-      return j;
+      const j = await readAnswer(r);
+      if (needsReauth(r.status, j ?? {})) {
+        setReauthFor(label);
+        return null;
+      }
+      // Success only with an answer that says so; a new key and link must be in it (round 3n).
+      const needs = body.action === "create" || body.action === "reissue" ? ["key", "link"] : [];
+      if (r.ok && answerConfirms(j, needs)) {
+        setReauthFor("");
+        await load();
+        return j as { key?: string; link?: string };
+      }
+      // A server error, or a 2xx whose body was lost (rounds 3m, 3n): unknown, reload.
+      if (r.ok || outcomeUnknown(r.status)) {
+        const reloaded = await load();
+        alert(unknownOutcomeMessage(label, answerError(r, j), reloaded));
+        return null;
+      }
+      alert(`${label} failed: ${answerError(r, j)}. Nothing was changed.`);
+      return null;
     } catch (e) {
-      alert(`${label} failed: ${(e as Error).message}`);
+      // No answer: it may have been applied (round 3m).
+      const reloaded = await load();
+      alert(unknownOutcomeMessage(label, (e as Error).message || "the network request failed", reloaded));
       return null;
     } finally {
       setBusy("");
@@ -82,7 +109,7 @@ export default function AdminInvitesPage() {
   async function create(e: React.FormEvent) {
     e.preventDefault();
     const j = await act("Create invitation", { action: "create", ...form });
-    if (j?.key) {
+    if (j?.key && j.link) {
       setMade({ name: form.name, email: form.email || null, key: j.key, link: j.link });
       setForm({ name: "", email: "", note: "" });
     }
@@ -91,7 +118,7 @@ export default function AdminInvitesPage() {
   async function reissue(i: Invite) {
     if (!confirm(`Give ${i.name} a new key and link?\n\nTheir old key and link stop working at once, and their computers must enter the new key.`)) return;
     const j = await act("New key", { action: "reissue", id: i.id });
-    if (j?.key) setMade({ name: i.name, email: i.email, key: j.key, link: j.link });
+    if (j?.key && j.link) setMade({ name: i.name, email: i.email, key: j.key, link: j.link });
   }
 
   async function switchOff(i: Invite) {
@@ -134,6 +161,13 @@ export default function AdminInvitesPage() {
           {loadError ? <span className="text-[#a8232b]">Refresh failed: {loadError}</span> : `Updated ${ago(new Date(loadedAt).toISOString())} · refreshes every 30 s`}
         </p>
       </div>
+
+      {reauthFor && (
+        <p role="alert" className="mb-6 rounded-lg border border-[#ffcaca] bg-[#fef2f2] px-4 py-3 text-sm text-[#a8232b]">
+          &quot;{reauthFor}&quot; was not done: for safety it needs a sign-in from the last 10 minutes. Sign in again, then press it again.
+          <ReauthButton redirectTo="/admin/invites" />
+        </p>
+      )}
 
       {/* Everyone switch */}
       <section className={`rounded-xl border p-5 mb-6 ${data.switches.allOff ? "border-[#e0343d] bg-[#fef2f2]" : "border-[#cfd9e5] bg-white"}`}>
@@ -261,7 +295,14 @@ export default function AdminInvitesPage() {
           <span>Oldest build allowed: <strong className="tabular-nums">{data.switches.minBuild || "any"}</strong></span>
           <button className={plain} disabled={!!busy} onClick={() => {
             const v = prompt("Oldest build invited copies may run (0 = any). Copies older than this must update first:", String(data.switches.minBuild || 0));
-            if (v !== null) act("Oldest build", { action: "minBuild", build: Number(v) || 0 });
+            if (v === null) return;
+            // Round 3p: "47O" (a letter O) is refused here and on the server, never sent as 0 (which clears the setting).
+            const build = parseMinBuild(v);
+            if (build === null) {
+              alert(`${MIN_BUILD_ERROR} Nothing was changed.`);
+              return;
+            }
+            act("Oldest build", { action: "minBuild", build });
           }}>Change</button>
         </div>
         {data.uploaded.length === 0 ? (

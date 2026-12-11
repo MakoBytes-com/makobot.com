@@ -1,6 +1,8 @@
 "use client";
 
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
+import { needsReauth, ReauthButton } from "../reauth";
+import { outcomeUnknown, unknownOutcomeMessage, readAnswer, answerConfirms, answerError } from "@/lib/admin-outcome";
 
 interface LicenseKey {
   id: number;
@@ -36,45 +38,71 @@ export default function AdminKeysPage() {
   const [downloadsByKey, setDownloadsByKey] = useState<Record<number, Download[]>>({});
   const [downloadsLoading, setDownloadsLoading] = useState<Record<number, boolean>>({});
   const [error, setError] = useState("");
+  // Revoking needs a sign-in from the last 10 minutes (audit round 3, Claude M2).
+  const [needReauth, setNeedReauth] = useState(false);
 
   // A failed load is said as such, never shown as "No keys issued yet" (ChatGPT round 2, L5).
   const [loadError, setLoadError] = useState("");
 
-  useEffect(() => {
-    fetch("/api/admin/keys", { cache: "no-store" })
-      .then(async (r) => {
-        const data = await r.json().catch(() => ({}));
-        if (!r.ok || !Array.isArray(data.keys)) {
-          throw new Error(
-            r.status === 401 || r.status === 403
-              ? "Could not load keys: you are signed out or no longer an admin. Reload the page and sign in again."
-              : data.error || `Could not load keys (HTTP ${r.status}).`,
-          );
-        }
-        setKeys(data.keys);
-      })
-      .catch((e: unknown) => setLoadError(e instanceof Error ? e.message : "Could not load keys."))
-      .finally(() => setLoading(false));
+  // Also run again after a change whose outcome is unknown (round 3m), to show what is really in effect.
+  // True only when the list was read from the server just now (round 3n).
+  const load = useCallback(async (): Promise<boolean> => {
+    try {
+      const r = await fetch("/api/admin/keys", { cache: "no-store" });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok || !Array.isArray(data.keys)) {
+        throw new Error(
+          r.status === 401 || r.status === 403
+            ? "Could not load keys: you are signed out or no longer an admin. Reload the page and sign in again."
+            : data.error || `Could not load keys (HTTP ${r.status}).`,
+        );
+      }
+      setKeys(data.keys);
+      setLoadError("");
+      return true;
+    } catch (e) {
+      // What is on screen (if anything) stays, marked out of date by this message.
+      setLoadError(`${e instanceof Error ? e.message : "Could not load keys."} Reload the page to try again.`);
+      return false;
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    const first = setTimeout(() => void load(), 0);
+    return () => clearTimeout(first);
+  }, [load]);
 
   // The row changes only once the server has accepted the change, so a failed
   // revoke can never show a key as revoked while it still works.
   async function updateKey(keyId: number, field: "status" | "tier", value: string) {
     setError("");
+    setNeedReauth(false);
     try {
       const res = await fetch("/api/admin/keys", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ keyId, [field]: value }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setError(data.error || `Could not change the key (HTTP ${res.status}). Nothing was changed.`);
+      const data = await readAnswer(res);
+      if (res.ok && answerConfirms(data)) {
+        setNeedReauth(false);
+        setKeys((prev) => prev.map((k) => (k.id === keyId ? { ...k, [field]: value } : k)));
         return;
       }
-      setKeys((prev) => prev.map((k) => (k.id === keyId ? { ...k, [field]: value } : k)));
+      // A server error, or a 2xx whose body was lost (rounds 3m, 3n): unknown, reload.
+      if (res.ok || outcomeUnknown(res.status)) {
+        const reloaded = await load();
+        setError(unknownOutcomeMessage("Changing the key", answerError(res, data), reloaded));
+        return;
+      }
+      setNeedReauth(needsReauth(res.status, data ?? {}));
+      setError(`Could not change the key (${answerError(res, data)}). Nothing was changed.`);
     } catch (e) {
-      setError((e as Error).message || "Could not change the key. Nothing was changed.");
+      // No answer: it may have been applied (round 3m).
+      const reloaded = await load();
+      setError(unknownOutcomeMessage("Changing the key", (e as Error).message || "the network request failed", reloaded));
     }
   }
 
@@ -90,6 +118,7 @@ export default function AdminKeysPage() {
         const res = await fetch(`/api/admin/keys/${keyId}/downloads`, { cache: "no-store" });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !Array.isArray(data.downloads)) {
+          setNeedReauth(false);
           setError(data.error || `Could not load that key's downloads (HTTP ${res.status}).`);
           return;
         }
@@ -133,6 +162,7 @@ export default function AdminKeysPage() {
       {error && (
         <div role="alert" className="mb-6 rounded-lg border border-[#ffcaca] bg-[#fef2f2] px-4 py-3 text-sm text-[#a8232b]">
           {error}
+          {needReauth && <ReauthButton redirectTo="/admin/keys" />}
         </div>
       )}
 

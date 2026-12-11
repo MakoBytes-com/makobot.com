@@ -13,10 +13,21 @@
 
 import { isStrictEmail, maskEmail } from "./email-address";
 
+/** The Mako mail gate (MakoBytes-com/mail-gate): this site sends, and asks for delivery status, only through it. */
+export const MAIL_GATE_URL = "https://mako-mail-gate.makologics.workers.dev";
+
 export interface MailResult {
   ok: boolean;
   error?: string;
+  /** Cloudflare's Message-ID for the email, kept so its final outcome can be checked later (lib/mail-delivery.ts). */
   messageId?: string;
+  /**
+   * When ok: "delivered" = Cloudflare already handed it to the recipient's
+   * mail server; "accepted" = Cloudflare queued it and is still trying, so it
+   * can yet fail (audit round 3). Callers that keep a record must store
+   * "accepted", never treat it as delivered.
+   */
+  delivery?: "delivered" | "accepted";
 }
 
 export const SUPPORT_ADDRESS = "support@makobot.com";
@@ -60,7 +71,7 @@ export async function sendMail(input: { to: string; subject: string; text: strin
 
   try {
     // Through the Mako mail gate (MakoBytes-com/mail-gate): CLOUDFLARE_EMAIL_TOKEN holds this site's gate password, and the gate lets it send only as its own domain.
-    const res = await fetch(`https://mako-mail-gate.makologics.workers.dev/client/v4/accounts/${account}/email/sending/send`, {
+    const res = await fetch(`${MAIL_GATE_URL}/client/v4/accounts/${account}/email/sending/send`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -95,14 +106,20 @@ export async function sendMail(input: { to: string; subject: string; text: strin
       console.error("[mail] not deliverable:", maskEmail(input.to), why);
       return { ok: false, error: why };
     }
-    if (!norm(json.result?.delivered).includes(to) && !norm(json.result?.queued).includes(to)) {
+    const delivered = norm(json.result?.delivered).includes(to);
+    if (!delivered && !norm(json.result?.queued).includes(to)) {
       const r = json.result;
       console.error("[mail] Cloudflare did not report the recipient as delivered or queued:", maskEmail(input.to),
         `(delivered ${r?.delivered?.length ?? 0}, queued ${r?.queued?.length ?? 0}, bounced ${r?.permanent_bounces?.length ?? 0}, suppressed ${r?.suppressed_recipients?.length ?? 0})`);
       return { ok: false, error: "Cloudflare did not confirm delivery to that address." };
     }
 
-    return { ok: true, messageId: json.result?.message_id };
+    // Queued is ACCEPTED, not delivered (audit round 3): Cloudflare may still
+    // fail to deliver it after its own retries. The message id is returned so
+    // a caller that keeps a record can check the final outcome later.
+    const messageId = typeof json.result?.message_id === "string" && json.result.message_id.trim() ? json.result.message_id.trim().slice(0, 300) : undefined;
+    if (!delivered) console.warn("[mail] accepted and queued by Cloudflare, not delivered yet:", maskEmail(input.to), messageId ? "" : "(no message id returned, so its outcome cannot be checked)");
+    return { ok: true, messageId, delivery: delivered ? "delivered" : "accepted" };
   } catch (err) {
     console.error("[mail] send failed:", err);
     return { ok: false, error: err instanceof Error ? err.message : "send failed" };
