@@ -3,5 +3,8 @@
     "deploymentEnabled": {
       "dependabot/**": false
     }
-  }
+  },
+  "crons": [
+    { "path": "/api/cron/support-alerts", "schedule": "23 13 * * *" }
+  ]
 }

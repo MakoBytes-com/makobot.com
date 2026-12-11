@@ -18,6 +18,7 @@ import {
   Footer,
 } from "./components";
 import RequestInvite from "./request-invite";
+import { HeroVideo, HeroVideoToggle } from "./hero-video";
 import { OFFLINE_BADGE, OFFLINE_HEADING, OFFLINE_BODY } from "@/lib/offline";
 
 /* VERSIONED FILENAMES for everything under /images and /videos. They are served
@@ -44,30 +45,23 @@ export default async function Home() {
           page colour so they read at any width. Under 900px the picture
           becomes a band on top and the words go below it. */}
       <section id="hero" className="hero-full relative pt-20">
-        <div className="hero-full-media" aria-hidden="true">
+        {/* Not aria-hidden as a whole: the picture and the video are each hidden
+            from screen readers, and the Pause / Play button below is not. */}
+        <div className="hero-full-media">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={HERO_IMG}
             alt="A smiling assistant at a home-office desk with MakoBot, a small silver robot with a glowing blue brain, sitting beside the laptop"
+            aria-hidden="true"
             width={1376}
             height={768}
             fetchPriority="high"
             decoding="async"
           />
-          <video
-            className="hero-full-video"
-            src={HERO_VIDEO}
-            poster={HERO_IMG}
-            autoPlay
-            loop
-            muted
-            playsInline
-            preload="auto"
-            aria-hidden="true"
-            tabIndex={-1}
-          />
-          <div className="hero-full-fade" />
+          <HeroVideo src={HERO_VIDEO} poster={HERO_IMG} />
+          <div className="hero-full-fade" aria-hidden="true" />
         </div>
+        <HeroVideoToggle />
 
         <div className="relative">
           <div className="hero-full-copy">
@@ -130,7 +124,7 @@ export default async function Home() {
       </section>
 
       {/* ─── A DAY WITH HER ─── */}
-      <section className="px-6 py-20 bg-[#eef2f7]">
+      <section id="how-it-works" className="px-6 py-20 bg-[#eef2f7]">
         <div className="max-w-4xl mx-auto text-center">
           <SectionHeading
             title="A day with MakoBot"
@@ -143,7 +137,7 @@ export default async function Home() {
               <p className="text-[#333333] text-base font-medium mb-2">
                 7:45 in the morning
               </p>
-              <p className="text-[#777777] text-sm">
+              <p className="text-[#5e5e5e] text-sm">
                 It has read the overnight mail and checked the calendar. If you
                 asked for the briefing, it reads it out loud.
               </p>
@@ -153,7 +147,7 @@ export default async function Home() {
               <p className="text-[#333333] text-base font-medium mb-2">
                 The email that looks like your bank
               </p>
-              <p className="text-[#777777] text-sm">
+              <p className="text-[#5e5e5e] text-sm">
                 It checks the sender&apos;s own authentication records and tells
                 you whether it is genuine before you click anything.
               </p>
@@ -163,7 +157,7 @@ export default async function Home() {
               <p className="text-[#333333] text-base font-medium mb-2">
                 You open Claude Code
               </p>
-              <p className="text-[#777777] text-sm">
+              <p className="text-[#5e5e5e] text-sm">
                 It already knows yesterday&apos;s commits, the decision you made
                 on Tuesday, and what is still open. You start working.
               </p>
@@ -256,7 +250,7 @@ export default async function Home() {
               <p className="text-[#333333] text-base font-medium mb-2">
                 Connected on its own
               </p>
-              <p className="text-[#777777] text-sm leading-relaxed">
+              <p className="text-[#5e5e5e] text-sm leading-relaxed">
                 Add a project folder and Claude Code gets MakoBot&apos;s memory tools in that
                 project automatically. It keeps the access keys healthy so
                 nothing silently breaks.
@@ -267,7 +261,7 @@ export default async function Home() {
               <p className="text-[#333333] text-base font-medium mb-2">
                 It sees who is working
               </p>
-              <p className="text-[#777777] text-sm leading-relaxed">
+              <p className="text-[#5e5e5e] text-sm leading-relaxed">
                 Live Claude Code sessions show up in the app as they start, yours
                 in VS Code and MakoBot&apos;s own in the background, so you always know what is
                 running.
@@ -278,7 +272,7 @@ export default async function Home() {
               <p className="text-[#333333] text-base font-medium mb-2">
                 Any tool that speaks MCP
               </p>
-              <p className="text-[#777777] text-sm leading-relaxed">
+              <p className="text-[#5e5e5e] text-sm leading-relaxed">
                 The memory server runs on your machine only. Cursor and any other
                 MCP client can search the memory, read the brain, and add a note.
               </p>

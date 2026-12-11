@@ -40,19 +40,23 @@ if (!dbUrl) {
 const sql = postgres(dbUrl, { ssl: "require", max: 1, prepare: false });
 
 try {
-  const before = await sql`SELECT id, email, is_admin FROM users WHERE email = ${email} LIMIT 1`;
-  if (before.length === 0) {
+  const target = !revoke;
+  // One statement: the admin flag and session_version change together, so
+  // every existing session of the account ends at its next request (audit
+  // round 1h; lib/session-check.ts). Needs db/migrations/20261211_user_identities.sql.
+  const after = await sql`
+    UPDATE makobot.users
+       SET is_admin = ${target}, session_version = session_version + 1
+     WHERE LOWER(email) = LOWER(${email})
+    RETURNING id, email, is_admin, session_version`;
+  if (after.length === 0) {
     console.error(`No user found with email: ${email}`);
     console.error("Sign in with that email at least once before running this script.");
     process.exit(1);
   }
 
-  const target = !revoke;
-  await sql`UPDATE users SET is_admin = ${target} WHERE email = ${email}`;
-  const after = await sql`SELECT id, email, is_admin FROM users WHERE email = ${email} LIMIT 1`;
-
   console.log(`✓ ${revoke ? "Revoked" : "Promoted"}:`, after[0]);
-  console.log("\nNext step: sign out of makobot.com and sign back in — the session callback re-reads is_admin on login.");
+  console.log("\nThat account's existing sessions have ended; it signs in again at makobot.com/get-key.");
 } finally {
   await sql.end();
 }

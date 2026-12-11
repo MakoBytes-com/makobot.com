@@ -59,7 +59,7 @@ function StatCard({
 }) {
   return (
     <div className="bg-[#f8f9fb] rounded-xl p-6 border border-[#dbdbdb]">
-      <p className="text-sm text-[#777777] mb-1">{label}</p>
+      <p className="text-sm text-[#5e5e5e] mb-1">{label}</p>
       <p className="text-3xl font-bold" style={{ color }}>
         {value}
       </p>
@@ -134,7 +134,7 @@ function DownloadMasterSwitch() {
           <p className="text-base font-semibold text-[#333333] mb-1">
             Downloads {enabled === null ? "…" : paused ? "are PAUSED" : "are live"}
           </p>
-          <p className="text-sm text-[#777777] max-w-xl leading-relaxed">
+          <p className="text-sm text-[#5e5e5e] max-w-xl leading-relaxed">
             {paused
               ? "Nobody can download MakoBot right now. Visitors see your message below instead of the installer."
               : "Visitors can download MakoBot normally. Pause this to stop new downloads without taking the site down."}
@@ -164,7 +164,7 @@ function DownloadMasterSwitch() {
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             placeholder="Downloads are paused for a short while. Please check back soon."
-            className="flex-1 min-w-[260px] bg-white border border-[#dbdbdb] rounded-lg px-4 py-2.5 text-sm text-[#333333] placeholder-[#999999] focus:outline-none focus:border-[#0061aa]"
+            className="flex-1 min-w-[260px] bg-white border border-[#dbdbdb] rounded-lg px-4 py-2.5 text-sm text-[#333333] placeholder-[#666666] focus:outline-none focus:border-[#0061aa]"
           />
           <button
             onClick={() => save(enabled ?? true, message)}
@@ -184,7 +184,7 @@ function DownloadMasterSwitch() {
 const chartTheme = {
   bg: "#f8f9fb",
   grid: "#dbdbdb",
-  text: "#777777",
+  text: "#5e5e5e",
   blue: "#0061aa",
   green: "#10B981",
   purple: "#8B5CF6",
@@ -215,7 +215,7 @@ export default function AdminDashboard() {
         <DownloadMasterSwitch />
         <div className="flex items-center justify-center h-64">
           {loading ? (
-            <p className="text-[#777777]">Loading dashboard...</p>
+            <p className="text-[#5e5e5e]">Loading dashboard...</p>
           ) : (
             <p className="text-[#DC2626]">Error: {error || "Failed to load"}</p>
           )}
@@ -245,7 +245,7 @@ export default function AdminDashboard() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
         {/* Signups chart */}
         <div className="bg-[#f8f9fb] rounded-xl p-6 border border-[#dbdbdb]">
-          <h3 className="text-sm font-medium text-[#777777] mb-4">Signups (30 days)</h3>
+          <h3 className="text-sm font-medium text-[#5e5e5e] mb-4">Signups (30 days)</h3>
           <ResponsiveContainer width="100%" height={200}>
             <AreaChart data={charts.signupsPerDay}>
               <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.grid} />
@@ -265,7 +265,7 @@ export default function AdminDashboard() {
 
         {/* Downloads chart */}
         <div className="bg-[#f8f9fb] rounded-xl p-6 border border-[#dbdbdb]">
-          <h3 className="text-sm font-medium text-[#777777] mb-4">Downloads (30 days)</h3>
+          <h3 className="text-sm font-medium text-[#5e5e5e] mb-4">Downloads (30 days)</h3>
           <ResponsiveContainer width="100%" height={200}>
             <BarChart data={charts.downloadsPerDay}>
               <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.grid} />
@@ -285,7 +285,7 @@ export default function AdminDashboard() {
 
         {/* Page views chart */}
         <div className="bg-[#f8f9fb] rounded-xl p-6 border border-[#dbdbdb]">
-          <h3 className="text-sm font-medium text-[#777777] mb-4">Human Page Views (30 days)</h3>
+          <h3 className="text-sm font-medium text-[#5e5e5e] mb-4">Human Page Views (30 days)</h3>
           <ResponsiveContainer width="100%" height={200}>
             <AreaChart data={charts.pageViewsPerDay}>
               <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.grid} />
@@ -305,30 +305,30 @@ export default function AdminDashboard() {
 
         {/* Top pages + referrers */}
         <div className="bg-[#f8f9fb] rounded-xl p-6 border border-[#dbdbdb]">
-          <h3 className="text-sm font-medium text-[#777777] mb-4">Top Pages & Referrers</h3>
+          <h3 className="text-sm font-medium text-[#5e5e5e] mb-4">Top Pages & Referrers</h3>
           <div className="space-y-4">
             <div>
-              <p className="text-xs text-[#999999] uppercase tracking-wider mb-2">Pages</p>
+              <p className="text-xs text-[#666666] uppercase tracking-wider mb-2">Pages</p>
               {topPages.length === 0 ? (
-                <p className="text-xs text-[#777777]">No data yet</p>
+                <p className="text-xs text-[#5e5e5e]">No data yet</p>
               ) : (
                 topPages.slice(0, 5).map((p, i) => (
                   <div key={i} className="flex justify-between text-sm py-1">
                     <span className="text-[#555555] truncate mr-4">{p.path}</span>
-                    <span className="text-[#777777] font-mono">{p.count}</span>
+                    <span className="text-[#5e5e5e] font-mono">{p.count}</span>
                   </div>
                 ))
               )}
             </div>
             <div>
-              <p className="text-xs text-[#999999] uppercase tracking-wider mb-2">Referrers</p>
+              <p className="text-xs text-[#666666] uppercase tracking-wider mb-2">Referrers</p>
               {topReferrers.length === 0 ? (
-                <p className="text-xs text-[#777777]">No data yet</p>
+                <p className="text-xs text-[#5e5e5e]">No data yet</p>
               ) : (
                 topReferrers.slice(0, 5).map((r, i) => (
                   <div key={i} className="flex justify-between text-sm py-1">
                     <span className="text-[#555555] truncate mr-4">{r.referrer}</span>
-                    <span className="text-[#777777] font-mono">{r.count}</span>
+                    <span className="text-[#5e5e5e] font-mono">{r.count}</span>
                   </div>
                 ))
               )}
@@ -341,14 +341,14 @@ export default function AdminDashboard() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Recent downloads */}
         <div className="bg-[#f8f9fb] rounded-xl p-6 border border-[#dbdbdb]">
-          <h3 className="text-sm font-medium text-[#777777] mb-4">Recent Downloads</h3>
+          <h3 className="text-sm font-medium text-[#5e5e5e] mb-4">Recent Downloads</h3>
           {recentDownloads.length === 0 ? (
-            <p className="text-sm text-[#777777]">No downloads yet</p>
+            <p className="text-sm text-[#5e5e5e]">No downloads yet</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="text-[#999999] text-xs border-b border-[#dbdbdb]">
+                  <tr className="text-[#666666] text-xs border-b border-[#dbdbdb]">
                     <th className="text-left py-2 font-medium">User</th>
                     <th className="text-left py-2 font-medium">Version</th>
                     <th className="text-left py-2 font-medium">Date</th>
@@ -358,8 +358,8 @@ export default function AdminDashboard() {
                   {recentDownloads.map((d) => (
                     <tr key={d.id} className="border-b border-[#dbdbdb]/30">
                       <td className="py-2 text-[#555555]">{d.email}</td>
-                      <td className="py-2 text-[#777777]">{d.version}</td>
-                      <td className="py-2 text-[#999999]">
+                      <td className="py-2 text-[#5e5e5e]">{d.version}</td>
+                      <td className="py-2 text-[#666666]">
                         {new Date(d.created_at).toLocaleDateString()}
                       </td>
                     </tr>
@@ -372,9 +372,9 @@ export default function AdminDashboard() {
 
         {/* Recent events */}
         <div className="bg-[#f8f9fb] rounded-xl p-6 border border-[#dbdbdb]">
-          <h3 className="text-sm font-medium text-[#777777] mb-4">Recent Events</h3>
+          <h3 className="text-sm font-medium text-[#5e5e5e] mb-4">Recent Events</h3>
           {recentEvents.length === 0 ? (
-            <p className="text-sm text-[#777777]">No events yet</p>
+            <p className="text-sm text-[#5e5e5e]">No events yet</p>
           ) : (
             <div className="space-y-2">
               {recentEvents.map((e) => (
@@ -384,7 +384,7 @@ export default function AdminDashboard() {
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm text-[#555555] truncate">{e.email || "anonymous"}</p>
-                    <p className="text-xs text-[#999999]">
+                    <p className="text-xs text-[#666666]">
                       {new Date(e.created_at).toLocaleString()}
                     </p>
                   </div>

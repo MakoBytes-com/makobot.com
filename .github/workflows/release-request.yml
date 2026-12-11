@@ -2,7 +2,7 @@
 #
 # Nothing here can publish. This job holds NO secret: it proves to MakoPulse RMM,
 # with GitHub's own OIDC token, that it is this repository's master branch, and asks
-# for this exact commit to be put on Russell's and Steven's phones. Only a Face ID
+# for this exact commit to be put on the approvers' phones. Only a Face ID
 # approval makes the AWS helper (the one place holding the Vercel tokens) release it.
 #
 # It queues first, waits a minute so a burst of merges becomes ONE phone request,

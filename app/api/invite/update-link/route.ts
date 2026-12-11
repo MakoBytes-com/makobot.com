@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { rateLimit } from "@/lib/ratelimit";
+import { rateLimit, ipOf } from "@/lib/ratelimit";
 import { presignGet } from "@/lib/r2";
 import { getDb } from "@/lib/db";
 import { getSwitches, inviteByKey, latestApprovedBuild, looksLikeKey } from "@/lib/invites";
@@ -16,7 +16,7 @@ import { getSwitches, inviteByKey, latestApprovedBuild, looksLikeKey } from "@/l
 const ID_RX = /^[A-Za-z0-9_-]{16,64}$/;
 
 export async function POST(req: NextRequest) {
-  const ip = (req.headers.get("x-forwarded-for")?.split(",")[0] || req.headers.get("x-real-ip") || "unknown").slice(0, 100);
+  const ip = ipOf(req) ?? "unknown";
   if (!rateLimit(`invite-update:${ip}`, 10, 60_000).ok) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
 
   const body = await req.json().catch(() => ({}));

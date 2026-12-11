@@ -12,7 +12,16 @@
 const VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 
 export interface TurnstileResult {
+  /** Let this submission through (fails open when unconfigured or Cloudflare is unreachable). */
   ok: boolean;
+  /**
+   * Cloudflare positively confirmed this token: siteverify answered
+   * success === true. Never true when unconfigured, on a timeout, or on an
+   * answer that could not be read. Anything that GRANTS something beyond the
+   * one submission (the support chat's two-hour pass) must require this, not
+   * `ok` (audit round 1b).
+   */
+  verified: boolean;
   unconfigured: boolean;
   errors?: string[];
 }
@@ -26,10 +35,10 @@ export async function verifyTurnstile(token: string | null | undefined, remoteIp
 
   if (!secret) {
     console.warn("[turnstile] TURNSTILE_SECRET_KEY is not set. Form submitted without captcha verification.");
-    return { ok: true, unconfigured: true };
+    return { ok: true, verified: false, unconfigured: true };
   }
 
-  if (!token) return { ok: false, unconfigured: false, errors: ["missing-input-response"] };
+  if (!token) return { ok: false, verified: false, unconfigured: false, errors: ["missing-input-response"] };
 
   try {
     const body = new URLSearchParams({ secret, response: token });
@@ -41,12 +50,13 @@ export async function verifyTurnstile(token: string | null | undefined, remoteIp
       cache: "no-store",
       signal: AbortSignal.timeout(10_000),
     });
-    const json = (await res.json()) as { success: boolean; "error-codes"?: string[] };
-    return { ok: json.success === true, unconfigured: false, errors: json["error-codes"] };
+    const json = (await res.json()) as { success?: unknown; "error-codes"?: string[] };
+    const success = res.ok && json?.success === true;
+    return { ok: success, verified: success, unconfigured: false, errors: json?.["error-codes"] };
   } catch {
     // A Cloudflare outage must not take the form down with it, but it also
     // must not silently disable the check. Log loudly and let it through.
     console.error("[turnstile] verification endpoint unreachable. Allowing submission.");
-    return { ok: true, unconfigured: false, errors: ["verify-unreachable"] };
+    return { ok: true, verified: false, unconfigured: false, errors: ["verify-unreachable"] };
   }
 }

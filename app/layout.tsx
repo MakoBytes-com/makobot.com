@@ -4,7 +4,8 @@ import { Providers } from "./providers";
 import { AnalyticsTracker } from "./analytics-tracker";
 import { BackToTop } from "./components";
 import SupportChat from "./support-chat";
-import { MAKOBOT_VERSION, SITE_LAST_UPDATED } from "@/lib/version";
+import SkipLink from "./skip-link";
+import { MAKOBOT_VERSION, SITE_BUILT_AT } from "@/lib/version";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -89,7 +90,7 @@ const jsonLd = {
       // (lib/offline.ts): schema must not point search engines at a download
       // or a Store listing that no longer exists. Restore them on relaunch.
       softwareVersion: MAKOBOT_VERSION,
-      dateModified: SITE_LAST_UPDATED,
+      dateModified: SITE_BUILT_AT.slice(0, 10),
       author: {
         "@type": "Organization",
         name: "Mako Logics",
@@ -124,12 +125,7 @@ export default function RootLayout({
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
-        <a
-          href="#main-content"
-          className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-[100] focus:px-4 focus:py-2 focus:rounded-md focus:bg-[#0061aa] focus:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#0061aa]"
-        >
-          Skip to main content
-        </a>
+        <SkipLink />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}

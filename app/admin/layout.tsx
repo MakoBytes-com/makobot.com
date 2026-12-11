@@ -24,7 +24,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   if (status === "loading") {
     return (
       <div className="min-h-screen flex items-center justify-center">
-        <p className="text-[#777777]">Loading...</p>
+        <p className="text-[#5e5e5e]">Loading...</p>
       </div>
     );
   }
@@ -34,7 +34,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       <div className="min-h-screen flex flex-col items-center justify-center px-6">
         <Logo size={64} />
         <h1 className="text-2xl font-bold mt-6 mb-2">Admin Access Required</h1>
-        <p className="text-[#777777] text-center max-w-md">
+        <p className="text-[#5e5e5e] text-center max-w-md">
           You need admin privileges to access this page. Sign in with an admin account or contact the site owner.
         </p>
         <Link href="/" className="mt-6 text-sm text-[#0061aa] hover:text-[#004d88]">
@@ -53,7 +53,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             <Logo size={32} />
             <div>
               <p className="text-sm font-bold text-[#333333]">MakoBot</p>
-              <p className="text-xs text-[#999999]">Admin Dashboard</p>
+              <p className="text-xs text-[#666666]">Admin Dashboard</p>
             </div>
           </Link>
         </div>
@@ -68,7 +68,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 className={`flex items-center gap-3 px-4 py-3 rounded-lg mb-1 text-sm transition-colors ${
                   active
                     ? "bg-[#0061aa]/10 text-[#0061aa] font-medium"
-                    : "text-[#777777] hover:bg-[#dbdbdb]/50 hover:text-[#333333]"
+                    : "text-[#5e5e5e] hover:bg-[#dbdbdb]/50 hover:text-[#333333]"
                 }`}
               >
                 <span className="text-base">{item.icon}</span>
@@ -83,14 +83,14 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             <Avatar src={session.user.image} name={session.user.name} size={32} />
             <div className="min-w-0">
               <p className="text-xs font-medium text-[#333333] truncate">{session.user.name}</p>
-              <p className="text-xs text-[#999999] truncate">{session.user.email}</p>
+              <p className="text-xs text-[#666666] truncate">{session.user.email}</p>
             </div>
           </div>
           <div className="flex gap-3 mt-3">
-            <Link href="/" className="text-xs text-[#999999] hover:text-[#0061aa] transition-colors">
+            <Link href="/" className="text-xs text-[#666666] hover:text-[#0061aa] transition-colors">
               &larr; Main Site
             </Link>
-            <button onClick={() => signOut({ callbackUrl: "/" })} className="text-xs text-[#999999] hover:text-[#DC2626] transition-colors ml-auto">
+            <button onClick={() => signOut({ callbackUrl: "/" })} className="text-xs text-[#666666] hover:text-[#DC2626] transition-colors ml-auto">
               Sign Out
             </button>
           </div>

@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import { useSession, signIn } from "next-auth/react";
 import { Logo } from "../components";
 import RequestInvite from "../request-invite";
+import SignInMethods from "./sign-in-methods";
 import { OFFLINE_HEADING, OFFLINE_BODY } from "@/lib/offline";
 
 /**
@@ -15,6 +17,16 @@ import { OFFLINE_HEADING, OFFLINE_BODY } from "@/lib/offline";
  */
 export default function GetKeyPage() {
   const { data: session, status } = useSession();
+  // Set by lib/auth.ts when a sign-in was turned away (read once, client side).
+  const [signInError, setSignInError] = useState<string | null>(null);
+  const [refusedProvider, setRefusedProvider] = useState("Google");
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const e = q.get("error");
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- read the URL once after mount
+    if (e) setSignInError(e);
+    if (q.get("provider") === "github") setRefusedProvider("GitHub");
+  }, []);
 
   // NextAuth sends people here with ?callbackUrl=/admin; send them back there.
   function signInWith(provider: "google" | "github") {
@@ -35,15 +47,24 @@ export default function GetKeyPage() {
         <RequestInvite />
       </div>
 
+      {signInError && (
+        <p role="alert" className="mt-8 max-w-lg text-sm text-[#7a4b00] bg-[#fff8e6] border border-[#f3d48a] rounded-lg px-4 py-3 text-center leading-relaxed">
+          {signInError === "link-refused"
+            ? `That ${refusedProvider} account isn't linked to your MakoBot account. Sign in the way you did before, then come back to this page and choose Link ${refusedProvider} under Sign-in methods. Or email support@makobot.com and we'll help.`
+            : "That sign-in didn't go through. Try again, or email support@makobot.com."}
+        </p>
+      )}
+
       {status !== "loading" && (
-        <div className="mt-8 text-sm text-[#7a8aa0] text-center">
-          {session?.user ? (
+        <div className="mt-8 text-sm text-[#5f6f86] text-center">
+          {/* A session with no account id (its check could not run) offers sign-in too. */}
+          {session?.user?.id ? (
             session.user.isAdmin ? (
               <Link href="/admin" className="underline hover:no-underline text-[#0061aa]">
                 Go to admin
               </Link>
             ) : (
-              <span>Signed in as {session.user.email}</span>
+              <span>{session.user.email ? `Signed in as ${session.user.email}` : "Signed in"}</span>
             )
           ) : (
             <span>
@@ -61,7 +82,9 @@ export default function GetKeyPage() {
         </div>
       )}
 
-      <Link href="/" className="mt-6 text-sm text-[#999999] hover:text-[#777777] transition-colors">
+      {status === "authenticated" && session?.user?.id && <SignInMethods />}
+
+      <Link href="/" className="mt-6 text-sm text-[#666666] hover:text-[#5e5e5e] transition-colors">
         &larr; Back to makobot.com
       </Link>
     </div>

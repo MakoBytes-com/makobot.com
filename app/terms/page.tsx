@@ -6,7 +6,7 @@ import { TERMS_LAST_UPDATED } from "@/lib/version";
 export const metadata: Metadata = {
   title: "Terms of Service",
   description:
-    "The terms for using MakoBot, whether installed from makobot.com or the Microsoft Store, and for using makobot.com. Free license, your own accounts and Anthropic API key, software provided as is, Texas law.",
+    "The terms for using MakoBot and makobot.com. By invitation, a personal key for up to three computers, required updates, your own Anthropic API key, software provided as is, Texas law.",
   alternates: { canonical: "https://www.makobot.com/terms" },
 };
 
@@ -21,7 +21,7 @@ export default function TermsPage() {
         <div className="mb-12">
           <Logo size={48} />
           <h1 className="text-3xl font-bold mt-6 mb-2">Terms of Service</h1>
-          <p className="text-sm text-[#999999]">Last updated: {TERMS_LAST_UPDATED}</p>
+          <p className="text-sm text-[#666666]">Last updated: {TERMS_LAST_UPDATED}</p>
         </div>
 
         <div className="space-y-8 text-[#555555] text-base leading-relaxed">
@@ -40,16 +40,16 @@ export default function TermsPage() {
           </section>
 
           <section>
-            <H>Two ways to get the app</H>
+            <H>How you get the app</H>
             <p>
-              MakoBot is offered as a direct download from makobot.com and through the Microsoft Store. It is the same app. The direct download uses a
-              free license key issued at makobot.com and updates itself with releases digitally signed by Mako Logics. The Microsoft Store edition
-              installs and updates through the Store, needs no key, and does not add itself to Windows startup. Everything else, including where your
-              data lives, is the same in both.
+              MakoBot is available by invitation only. It is not offered as a public download, and it is not listed in the Microsoft Store. Each person
+              we invite receives a personal invitation key and a private download link. MakoBot is free: we do not charge for the app or for an
+              invitation.
             </p>
             <p className="mt-3">
-              If you obtained MakoBot from the Microsoft Store, these terms govern your use of the app instead of Microsoft&apos;s Standard Application
-              License Terms, to the extent Microsoft permits a publisher to supply its own terms. Microsoft&apos;s own terms and privacy statement govern
+              MakoBot used to be offered as a public download from makobot.com, with a free license key, and through the Microsoft Store. Copies
+              installed that way are covered by these terms too. If you obtained MakoBot from the Microsoft Store, these terms govern your use of the
+              app instead of Microsoft&apos;s Standard Application License Terms, to the extent Microsoft permits a publisher to supply its own terms. Microsoft&apos;s own terms and privacy statement govern
               the Store itself, your Microsoft account, and any Store transaction. Microsoft is not a party to this agreement, does not provide support
               for MakoBot, and has no responsibility for the app, its content, or these terms. Microsoft and its subsidiaries are third-party
               beneficiaries of this section and of the sections on warranties and liability below, and may enforce them against you.
@@ -68,11 +68,13 @@ export default function TermsPage() {
           </section>
 
           <section>
-            <H>License keys (direct download)</H>
+            <H>Your invitation key</H>
             <p>
-              A license key from makobot.com is free and is personal to the Google or GitHub account that generated it. You may use your key on more than
-              one computer you own. Keys may not be shared, sold, published, or transferred. We may revoke a key that is misused, and we may retire the
-              key system with notice on makobot.com. A key is not needed for the Microsoft Store edition.
+              Your invitation key and download link are personal to you. One invitation may be used on up to three computers that you own or control;
+              a fourth computer is refused until you ask us at support@makobot.com to move the invitation to it. You may not share, sell, publish, or
+              transfer your key or link. We may switch off, replace, or revoke an invitation that is misused, shared, or no longer offered, and we may
+              end the invitation program. License keys issued earlier at makobot.com are personal to the Google or GitHub account that generated them,
+              are subject to the same rules, and are no longer issued to the public.
             </p>
           </section>
 
@@ -119,22 +121,44 @@ export default function TermsPage() {
           </section>
 
           <section>
-            <H>Updates, changes, and the pause switch</H>
+            <H>Check-ins, required updates, and switching a copy off</H>
             <p>
-              We may release updates, change or remove features, and stop distributing MakoBot at any time. The Store edition updates through the
-              Microsoft Store; the direct edition checks for and installs releases signed by Mako Logics. The app also checks makobot.com about once an
-              hour for a signal that lets us pause unattended background work on a specific build if it is found to misbehave. That switch can only pause
-              background routines; it cannot read your data or stop you from using the app, and if makobot.com cannot be reached the app carries on
-              normally.
+              An invited copy of MakoBot checks in with makobot.com when you first enter your key and then every 15 minutes while it is running. The
+              Privacy Policy lists exactly what a check-in sends and what we keep. The check-in is how your invitation works, and it means we can
+              affect whether the app runs:
+            </p>
+            <ul className="list-disc list-inside space-y-2 mt-2">
+              <li>
+                <span className="text-[#333333] font-medium">Required updates.</span> When we approve a newer version, every invited copy must install
+                it. Recent versions download and install it by themselves (waiting, for a while, for a reply in progress to finish); older ones ask you
+                to press Install. Until the update is installed, MakoBot does not answer chats or run background work. Every update is checked against
+                the fingerprint in our signed answer and must carry Mako Logics LLC&apos;s digital signature before it runs.
+              </li>
+              <li>
+                <span className="text-[#333333] font-medium">Switching off.</span> We may switch off one invitation, or every invitation at once (for
+                example, to stop a version that misbehaves). A switched-off copy stops working at its next check-in and shows our message; it starts
+                again if we switch it back on. Switching off does not read, change, or delete anything on your computer.
+              </li>
+              <li>
+                <span className="text-[#333333] font-medium">Offline use.</span> A copy that cannot reach makobot.com keeps working on its last good
+                answer for up to 14 days. After that it stops until it can check in again. A short outage on our side does not stop anyone.
+              </li>
+            </ul>
+            <p className="mt-3">
+              We may also release updates, change or remove features, and stop distributing MakoBot at any time. Copies installed before the
+              invitation program check makobot.com about once an hour for a signal that lets us pause their unattended background work if a version is
+              found to misbehave.
             </p>
           </section>
 
           <section>
             <H>The website, support, and what you send us</H>
             <p>
-              Signing in at makobot.com creates an account tied to your Google or GitHub identity. You are responsible for that identity. When you use
-              the Help chat, the contact page, or email support, the messages you send become part of a support ticket that we may keep, read, and use to
-              answer you and to improve the app and its documentation. Do not send us passwords, license keys for other software, or anyone else&apos;s
+              Anyone can sign in at makobot.com with Google or GitHub, which creates a website account tied to that sign-in. You can link the other
+              one, or remove one, under &ldquo;Sign-in methods&rdquo;; removing one signs your account out everywhere. You are responsible for the
+              sign-in methods linked to your account. When you use the contact page, email support, or choose &ldquo;Talk to a person&rdquo; in the
+              Help chat, the messages you send become part of a support ticket that we may keep, read, and use to answer you and to improve the app
+              and its documentation. A Help chat you close without choosing &ldquo;Talk to a person&rdquo; does not become a ticket. Do not send us passwords, license keys for other software, or anyone else&apos;s
               personal information.
             </p>
           </section>
@@ -172,8 +196,8 @@ export default function TermsPage() {
           <section>
             <H>Termination</H>
             <p>
-              You may stop using MakoBot at any time by uninstalling it. We may suspend or end your license, your website account, or your key if you
-              breach these terms. The sections on warranties, liability, indemnity, and governing law survive termination.
+              You may stop using MakoBot at any time by uninstalling it. We may suspend or end your license, your invitation, your website account,
+              or your key if you breach these terms. The sections on warranties, liability, indemnity, and governing law survive termination.
             </p>
           </section>
 
@@ -209,14 +233,12 @@ export default function TermsPage() {
               Mako Logics LLC, Montgomery, Texas
               <br />
               Support: support@makobot.com, or <Link href="/contact" className="text-[#0061aa] hover:text-[#004d88]">makobot.com/contact</Link>
-              <br />
-              Email: admin@makobot.com
             </p>
           </section>
         </div>
 
         <div className="mt-12 pt-6 border-t border-[#dbdbdb]/30">
-          <Link href="/" className="text-sm text-[#999999] hover:text-[#777777]">
+          <Link href="/" className="text-sm text-[#666666] hover:text-[#5e5e5e]">
             &larr; Back to makobot.com
           </Link>
         </div>

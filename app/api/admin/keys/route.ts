@@ -25,10 +25,21 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const { keyId, status, tier } = await req.json();
+  const body = await req.json().catch(() => ({}));
+  const id = Number(body?.keyId);
+  const status = body?.status;
+  const tier = body?.tier;
+  if (!Number.isInteger(id) || id <= 0) return NextResponse.json({ error: "A valid keyId is required." }, { status: 400 });
+  if (status !== undefined && status !== "active" && status !== "revoked") {
+    return NextResponse.json({ error: "status must be active or revoked." }, { status: 400 });
+  }
+  if (tier !== undefined && tier !== "free" && tier !== "pro") {
+    return NextResponse.json({ error: "tier must be free or pro." }, { status: 400 });
+  }
+  if (status === undefined && tier === undefined) return NextResponse.json({ error: "Nothing to change." }, { status: 400 });
 
-  if (status) await updateKeyStatus(keyId, status);
-  if (tier) await updateKeyTier(keyId, tier);
+  if (status && !(await updateKeyStatus(id, status))) return NextResponse.json({ error: "That key no longer exists." }, { status: 404 });
+  if (tier && !(await updateKeyTier(id, tier))) return NextResponse.json({ error: "That key no longer exists." }, { status: 404 });
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, status, tier });
 }

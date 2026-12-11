@@ -40,3 +40,23 @@ export function signPayload(payload: Record<string, unknown>): Signed {
   const ml = Buffer.from(ml_dsa65.sign(new Uint8Array(msg), k.ml)).toString("base64");
   return { p, ed, ml };
 }
+
+/** Same rules as the invitation check-in's ID_RX: what MakoBot sends as a nonce (18 random bytes, base64url = 24 chars). */
+export const NONCE_RX = /^[A-Za-z0-9_-]{16,64}$/;
+
+/**
+ * The signed form of an /api/app-status (kill switch) answer. Same keys, same
+ * domain prefix and same { p, ed, ml } shape as the check-in. The payload
+ * names the exact build and echoes the nonce the copy sent with this request,
+ * with the signing time in milliseconds, so it cannot be replayed to another
+ * build, another request, or more than an hour later. MakoBot's
+ * shell/src/killswitch.js verifySignedStatus() checks exactly:
+ *   SIGN_DOMAIN + p verified by BOTH keys; p = { v: 1, kind: "app-status",
+ *   version (=== the build that asked), nonce (=== the one it sent), status,
+ *   iat (within 1 hour of its clock) }.
+ * Test: tests/app-status-signing.test.mts.
+ */
+export function signAppStatus(a: { version: string; nonce: string; status: string; now?: number }): Signed {
+  if (!a.version || !NONCE_RX.test(a.nonce)) throw new Error("A version and a well-formed nonce are required.");
+  return signPayload({ v: 1, kind: "app-status", version: a.version, nonce: a.nonce, status: a.status, iat: a.now ?? Date.now() });
+}

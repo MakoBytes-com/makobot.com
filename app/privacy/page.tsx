@@ -21,7 +21,7 @@ export default function PrivacyPage() {
         <div className="mb-12">
           <Logo size={48} />
           <h1 className="text-3xl font-bold mt-6 mb-2">Privacy Policy</h1>
-          <p className="text-sm text-[#999999]">Last updated: {PRIVACY_LAST_UPDATED}</p>
+          <p className="text-sm text-[#666666]">Last updated: {PRIVACY_LAST_UPDATED}</p>
         </div>
 
         <div className="space-y-8 text-[#555555] text-base leading-relaxed">
@@ -30,10 +30,11 @@ export default function PrivacyPage() {
             <p>
               MakoBot runs on your computer. Your files, mailbox passwords and voice recordings stay there. Text the assistant reads or writes for
               you (your chats, and any mail, calendar or memory it looks at to answer) is sent to Anthropic, under your own Anthropic API key, so Claude can
-              answer. Mako Logics never receives any of it and could not read it if we wanted to. The app sends us no analytics or telemetry. The
-              website collects an email address so we can issue a free license key, keeps a count of page views, and keeps the support messages you
-              choose to send us. This policy covers the app whether you installed it from makobot.com or from the Microsoft Store, and it covers the
-              website.
+              answer. Mako Logics never receives any of it and could not read it if we wanted to. The app sends us no analytics, no crash reports and
+              none of your content. What it does send is a check-in every 15 minutes that keeps your invitation working: your invitation key, a random
+              ID for the computer, and the version number. The website keeps the details of each invitation we send, page-view counts, the accounts
+              and license keys issued before MakoBot became invitation-only, and the support messages you choose to send us. This policy covers the
+              app however you obtained it, and it covers the website.
             </p>
           </section>
 
@@ -79,18 +80,29 @@ export default function PrivacyPage() {
             </p>
             <ul className="list-disc list-inside space-y-2">
               <li>
-                <span className="text-[#333333] font-medium">makobot.com</span>, to activate a license key and re-check it about once a day if you have
-                entered one (direct-download edition only), and, about once an hour, to ask whether the build you are running has been paused for a
-                problem. That request carries the build number and your IP
-                address, nothing else.
+                <span className="text-[#333333] font-medium">makobot.com, to check in.</span> An invited copy checks in when you first enter your
+                invitation key, a few seconds after it starts, and then every 15 minutes while it runs. Each check-in sends your invitation key, an
+                installation ID (a random value the copy creates for itself; it says nothing about your computer), the version&apos;s build number, and a
+                one-time random value that stops an old answer being replayed. Like any web request it also reveals your IP address, which we use only
+                to limit how often one address can call and do not store with the check-in. Our answer is digitally signed and tells the copy whether
+                the invitation is active and whether a required update is waiting. What we keep is described under &ldquo;Invitations and check-ins&rdquo;
+                below.
               </li>
               <li>
-                <span className="text-[#333333] font-medium">GitHub</span>, to look for a newer signed release (direct-download edition only; the Store
-                edition updates through the Microsoft Store).
+                <span className="text-[#333333] font-medium">makobot.com and Cloudflare, for updates.</span> When a required update is waiting, the copy
+                asks makobot.com for a ten-minute download link (sending its invitation key and installation ID) and downloads the installer from our
+                file storage at Cloudflare. The file must match the fingerprint in our signed answer and carry Mako Logics LLC&apos;s digital signature
+                before it runs.
+              </li>
+              <li>
+                <span className="text-[#333333] font-medium">Copies installed before invitations</span> (the earlier public download) instead
+                activate a license key at makobot.com and re-check it about once a day, ask makobot.com about once an hour whether the build they run
+                has been paused for a problem (that request carries the build number and your IP address, nothing else), look for newer signed releases
+                on GitHub, and some report the version they are updating from and to, as described under &ldquo;What the website collects&rdquo;.
               </li>
               <li>
                 <span className="text-[#333333] font-medium">The npm registry</span>, every few hours, to download a newer Claude engine from Anthropic
-                so new Claude models appear without waiting for a MakoBot update (direct-download edition only). The download is checked against its
+                so new Claude models appear without waiting for a MakoBot update (not in copies installed from the Microsoft Store). The download is checked against its
                 published fingerprint and Anthropic&apos;s signature before it is used, and nothing about you is sent: no account, key or conversation,
                 only an ordinary download request.
               </li>
@@ -184,24 +196,64 @@ export default function PrivacyPage() {
           </section>
 
           <section>
+            <H>Invitations and check-ins</H>
+            <p>
+              When we invite you, we record your name, the email address we send the invitation to, and any note we write about why we invited you. We
+              never store your invitation key or download link themselves, only one-way fingerprints that let us recognise them, plus the last five
+              characters of the key so we can tell keys apart when you write to us. For each invitation we also keep when the download link was first
+              opened, how many times the installer was downloaded through it, when a copy first checked in, when the latest check-in arrived, and the
+              build number it reported.
+            </p>
+            <p className="mt-3">
+              For each computer using the invitation (up to three), we keep its installation ID, when it first and last checked in, the build number it
+              runs, and how many times it has checked in. We do not record the computer&apos;s name, your Windows account, your IP address or anything
+              you do in the app.
+            </p>
+            <p className="mt-3">
+              We use this to make the invitation work: to enforce the three-computer limit, to tell a copy whether it is switched on and whether it must
+              install an update, and to help you when you write to us. A computer&apos;s record is removed when you ask us to move the invitation to
+              another computer, and every computer record is removed when we issue you a new key. The invitation itself is kept while it exists; ask us at
+              support@makobot.com and we delete it, with all of its computer records, within 30 days, after which MakoBot stops working on those
+              computers.
+            </p>
+          </section>
+
+          <section>
             <H>The Microsoft Store</H>
             <p>
-              If you install MakoBot from the Microsoft Store, Microsoft handles the download, installation and updates under the Microsoft Privacy
-              Statement. Microsoft shows us aggregate, anonymous numbers about acquisitions, installs, crashes and ratings; it does not give us your name,
-              email address or Microsoft account. The Store edition never contacts makobot.com for a license key and never creates a website account.
+              MakoBot is no longer listed in the Microsoft Store. If you installed it from there earlier, Microsoft handled the download, installation and
+              updates under the Microsoft Privacy Statement. Microsoft shows us aggregate, anonymous numbers about acquisitions, installs, crashes and
+              ratings; it does not give us your name, email address or Microsoft account.
             </p>
           </section>
 
           <section>
             <H>What the website collects</H>
             <p>
-              When you sign in with Google or GitHub to get a license key, we receive your name, email address and profile picture from that provider.
-              We use them to create your key and to show you your own account. We record each download with the time, IP address and browser it came
-              from, and we keep basic page-view counts (page, referrer, IP address) in our own database. When the app checks a license key we record
-              the time, the build number, a shortened form of the key and the IP address. We use Vercel&apos;s analytics for page performance, which
-              does not set cookies or identify you. Signing in sets one cookie that keeps you signed in; there are no other cookies. We do not track you
-              across other sites, so we do not respond to Do Not Track signals differently. We do not use advertising trackers and we do not sell or
-              share any of this.
+              Anyone can sign in at makobot.com with Google or GitHub, and doing so creates a website account. For it we keep the ID that Google or
+              GitHub uses for your account there (it does not change, and it is how we recognise you), the email address the provider gives us and
+              whether the provider proved that address is yours, your name, the link to your profile picture and, for GitHub, your username. If the
+              provider could not prove the address, we keep it only with that sign-in method and do not use it as your account&apos;s email. If you
+              link a second sign-in method under &ldquo;Sign-in methods&rdquo;, we keep that provider&apos;s ID for your account, the email address it gives us and whether it proved that address, with when
+              it was linked and last used (not its name, picture or username);
+              pressing Link also stores a one-time request that expires after 10 minutes. While you are signed in, a cookie holds, in encrypted form,
+              your account number, your name and profile picture link, the method you signed in with, the email shown on the page, whether you are
+              an administrator, and a counter that we
+              change to sign out every session of an account when one of its sign-in methods is unlinked or its administrator rights change. Our
+              server logs note refused sign-ins and changes to sign-in methods by account number and the provider&apos;s ID.
+              Before MakoBot became invitation-only, people signed in to get a free license key; we keep that key with their account until they ask
+              us to delete it. We recorded each download with the time, IP address and browser it came from. When an older
+              copy checks a license key we record the time, the build number, a shortened form of the key and the IP address. When an older copy
+              reports an update it is about to install, we record the version it is updating from and to, the first three parts of its IP address, its
+              browser string and a one-way fingerprint of its license key (never the key itself).
+            </p>
+            <p className="mt-3">
+              We count page views with our own code, not a third-party analytics service: for each page view we store the page, the referring page, your
+              browser string and your IP address in our own database. The site sets no analytics or advertising cookies. The sign-in system sets two
+              small cookies on every visit, one that protects sign-in forms against forged requests and one that remembers which page to return to
+              after signing in. Signing in briefly uses cookies that protect the sign-in itself and then one that keeps you signed in (described
+              above), and pressing Link Google or Link GitHub sets one for 10 minutes that only the sign-in step reads. We do not track you across other sites, so we do not respond to Do
+              Not Track signals differently. We do not use advertising trackers and we do not sell or share any of this.
             </p>
             <p className="mt-3">
               MakoBot is by invitation only. If you email support@makobot.com to ask for an invitation, we keep your email and our reply so we can
@@ -213,20 +265,23 @@ export default function PrivacyPage() {
               it only to tell them about MakoBot&apos;s availability. Ask us at support@makobot.com and we will take you off the list.
             </p>
             <p className="mt-3">
-              In short, the categories we hold are: identifiers (name, email address, profile picture, license key, IP address), internet activity on
-              this site (downloads, page views, browser), and what you write to support. They come from you, your sign-in provider and your browser, and
-              we use them only to issue and check keys, run and secure the site, and answer you. Account details are kept while your account exists;
-              download, page-view and key-check records are kept for site statistics until you ask us to delete yours; support tickets are kept for up
-              to two years.
+              In short, the categories we hold are: identifiers (name, email address, profile picture, license key, invitation details, installation
+              ID, IP address), internet activity on this site (downloads, page views, browser), the check-in records described above, and what you
+              write to support. They come from you, from us when we invite you, from your sign-in provider, from your browser and from the app&apos;s
+              check-ins, and we use them only to run invitations and keys, run and secure the site, and answer you. Account and invitation details are
+              kept while the account or invitation exists; download, page-view, key-check and update records are kept for site statistics until you
+              ask us to delete yours; support tickets are kept for up to two years.
             </p>
           </section>
 
           <section>
             <H>Support chat, contact page and tickets</H>
             <p>
-              The Help chat in the corner of the site answers from the text on this site. Each question you type, with the last few messages of that
-              chat, is sent to Anthropic, the company that makes the Claude model behind it, to produce the answer. Under its commercial terms
-              Anthropic does not train its models on it, and we do not store it. Nothing from the chat is kept until you choose &ldquo;Talk to a
+              The Help chat in the corner of the site answers from the text on this site. Before your first question it runs the same Cloudflare
+              Turnstile check as the forms; passing it gives that browser tab a two-hour pass, tied to a scrambled form of your IP address, so you are
+              not asked again. Each question you type, with the last few messages of that chat, is sent to Anthropic, the company that makes the Claude
+              model behind it, to produce the answer. Under its commercial terms Anthropic does not train its models on it, and we do not store it. We
+              count how many questions the chat answers each day, and nothing more about them. Nothing from the chat is kept until you choose &ldquo;Talk to a
               person&rdquo;. Then your email address, your message
               and the chat so far are saved as a support ticket in our database, emailed to us, and answered by a person from support@makobot.com.
               Messages sent through the contact page or by email become tickets the same way. We keep the first three parts of your IP address with a
@@ -250,15 +305,17 @@ export default function PrivacyPage() {
             <H>Your choices and rights</H>
             <ul className="list-disc list-inside space-y-2">
               <li>
-                Ask us to delete your website account, your key, or your support tickets. We remove them within 30 days; deleting your account also
-                deletes your tickets and removes your IP address and browser from our download and key-check records.
+                Ask us to delete your invitation, your website account, your key, or your support tickets. We remove them within 30 days; deleting
+                your account also deletes your tickets and removes your IP address, browser and email address from our download, key-check and update
+                records.
               </li>
-              <li>Ask us what we hold about you and we will send it to the email address on the account.</li>
+              <li>Ask us what we hold about you and we will send it to the email address on the account (or, if the account has none, to the address you write from once we have confirmed the account is yours).</li>
               <li>Ask us to correct anything we hold about you that is wrong.</li>
               <li>Uninstall the app and delete what it stored, as listed under &ldquo;What the app keeps, and where&rdquo; above.</li>
               <li>
                 Turn off the voice, the second-opinion feature, sync, the iPhone connection, iPhone notifications or any mailbox in Settings, and
-                that connection stops.
+                that connection stops. The invitation check-in cannot be turned off, because the app needs it to keep working; uninstalling MakoBot
+                stops it.
               </li>
               <li>
                 We do not sell personal information and we do not share it for cross-context advertising, so there is nothing to opt out of. Residents
@@ -291,14 +348,12 @@ export default function PrivacyPage() {
               Mako Logics LLC, Montgomery, Texas
               <br />
               Support: support@makobot.com, or <Link href="/contact" className="text-[#0061aa] hover:text-[#004d88]">makobot.com/contact</Link>
-              <br />
-              Email: admin@makobot.com
             </p>
           </section>
         </div>
 
         <div className="mt-12 pt-6 border-t border-[#dbdbdb]/30">
-          <Link href="/" className="text-sm text-[#999999] hover:text-[#777777]">
+          <Link href="/" className="text-sm text-[#666666] hover:text-[#5e5e5e]">
             &larr; Back to makobot.com
           </Link>
         </div>

@@ -6,15 +6,22 @@ import type { NextConfig } from "next";
 // violations. To roll back if something breaks in production, change the
 // header key below from "Content-Security-Policy" back to
 // "Content-Security-Policy-Report-Only" — the policy value itself is stable.
+//
+// 2026-12-10 audit: 'unsafe-eval' is gone from production (a production Next
+// build never evals; `next dev` does, so development keeps it), and so are the
+// Vercel Analytics / Speed Insights hosts and raw.githubusercontent.com, none
+// of which the site uses. 'unsafe-inline' stays until scripts move to nonces.
+const isDev = process.env.NODE_ENV !== "production";
 const csp = [
   "default-src 'self'",
   // challenges.cloudflare.com is Turnstile (script, iframe, verification
   // calls); omit it and the captcha on the contact and help forms silently never renders.
-  "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://accounts.google.com https://va.vercel-scripts.com https://vercel.live https://challenges.cloudflare.com",
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""} https://accounts.google.com https://vercel.live https://challenges.cloudflare.com`,
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https://lh3.googleusercontent.com https://avatars.githubusercontent.com https://raw.githubusercontent.com",
+  // Google / GitHub profile pictures in Admin > Users.
+  "img-src 'self' data: blob: https://lh3.googleusercontent.com https://avatars.githubusercontent.com",
   "font-src 'self' data:",
-  "connect-src 'self' https://accounts.google.com https://va.vercel-scripts.com https://vitals.vercel-insights.com https://vercel.live https://challenges.cloudflare.com",
+  "connect-src 'self' https://accounts.google.com https://vercel.live https://challenges.cloudflare.com",
   "media-src 'self'",
   "frame-src 'self' https://accounts.google.com https://challenges.cloudflare.com",
   "form-action 'self' https://accounts.google.com",
@@ -39,13 +46,17 @@ const immutableCache = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // When this deployment was built: the sitemap's lastmod and the JSON-LD
+  // dateModified use it, instead of a hand-kept date that went stale.
+  env: {
+    SITE_BUILT_AT: new Date().toISOString(),
+  },
+  // No next/image anywhere on the site, and no remote image may be proxied:
+  // remotePatterns used to let anyone resize raw.githubusercontent.com
+  // pictures through /_next/image on our Vercel bill (audit 2026-12-10).
   images: {
     formats: ["image/avif", "image/webp"],
-    remotePatterns: [
-      { protocol: "https", hostname: "lh3.googleusercontent.com" },
-      { protocol: "https", hostname: "avatars.githubusercontent.com" },
-      { protocol: "https", hostname: "raw.githubusercontent.com" },
-    ],
+    remotePatterns: [],
   },
   // The Skills Exchange was removed on 2026-08-24. Its URLs were in the sitemap
   // for months, so they are indexed and linked from elsewhere; the embed badge

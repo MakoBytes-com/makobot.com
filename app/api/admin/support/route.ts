@@ -1,17 +1,28 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { auth } from "@/lib/auth";
-import { listTickets, openTicketCount, replyTicket, setTicketStatus } from "@/lib/support";
+import { listTickets, openTicketCount, replyTicket, setTicketStatus, unalertedTicketCount, processTicketAlerts } from "@/lib/support";
 
 /** The support inbox: list, reply, and change status. Admin only. Replies are emailed to the visitor. */
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 export async function GET() {
   const session = await auth();
   if (!session?.user?.isAdmin) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   try {
-    const [tickets, open] = await Promise.all([listTickets(), openTicketCount()]);
-    return NextResponse.json({ tickets, open });
+    const [tickets, open, unalerted] = await Promise.all([listTickets(), openTicketCount(), unalertedTicketCount()]);
+    // Opening the inbox also nudges any owner alerts still waiting to go.
+    if (unalerted > 0)
+      after(async () => {
+        try {
+          const r = await processTicketAlerts({ max: 5, budgetMs: 20_000 });
+          if (!r.processed) console.error("[admin-support] could not process waiting alerts:", r.error);
+        } catch (err) {
+          console.error("[admin-support] after-response alert retry failed:", err);
+        }
+      });
+    return NextResponse.json({ tickets, open, unalerted });
   } catch (err) {
     console.error("[admin-support] list failed:", err);
     return NextResponse.json({ error: err instanceof Error ? err.message : "Could not load tickets." }, { status: 500 });

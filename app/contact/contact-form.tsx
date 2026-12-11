@@ -22,6 +22,7 @@ export default function ContactForm() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [sentTo, setSentTo] = useState("");
+  const [checkRound, setCheckRound] = useState(0);
 
   const signedInEmail = session?.user?.email ?? "";
   const effectiveEmail = signedInEmail || email;
@@ -43,12 +44,11 @@ export default function ContactForm() {
       setSentTo(effectiveEmail);
     } catch (err) {
       setError(err instanceof Error ? err.message : "That did not send.");
-      // A used Turnstile token cannot be replayed; give the visitor a fresh one for the retry.
-      try {
-        window.turnstile?.reset?.();
-      } catch {
-        /* the widget re-renders on its own if needed */
-      }
+      // A used Turnstile token cannot be replayed; give the visitor a fresh
+      // widget for the retry. (A remount resets THIS form's widget; a bare
+      // turnstile.reset() resets whichever widget rendered last, which can be
+      // the Help chat's.)
+      setCheckRound((n) => n + 1);
     } finally {
       setBusy(false);
     }
@@ -68,7 +68,7 @@ export default function ContactForm() {
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="flex flex-col gap-1">
           <label htmlFor="contact-name" className={LABEL}>
-            Your name <span className="font-normal text-[#7a8aa0]">(optional)</span>
+            Your name <span className="font-normal text-[#5f6f86]">(optional)</span>
           </label>
           <input id="contact-name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" maxLength={80} className={INPUT} />
         </div>
@@ -85,7 +85,7 @@ export default function ContactForm() {
       </div>
       <div className="flex flex-col gap-1">
         <label htmlFor="contact-subject" className={LABEL}>
-          Subject <span className="font-normal text-[#7a8aa0]">(optional)</span>
+          Subject <span className="font-normal text-[#5f6f86]">(optional)</span>
         </label>
         <input id="contact-subject" value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={120} className={INPUT} />
       </div>
@@ -94,10 +94,10 @@ export default function ContactForm() {
           Message
         </label>
         <textarea id="contact-message" rows={7} value={message} onChange={(e) => setMessage(e.target.value)} maxLength={4000} required className={INPUT} />
-        <p className="text-xs text-[#7a8aa0] tabular-nums">{message.length} / 4000</p>
+        <p className="text-xs text-[#5f6f86] tabular-nums">{message.length} / 4000</p>
       </div>
 
-      <Turnstile action="contact" />
+      {!signedInEmail && <Turnstile key={checkRound} action="contact" />}
 
       {error && (
         <p role="alert" className="text-sm text-[#a8232b] bg-[#fef2f2] border border-[#ffcaca] rounded-lg px-3 py-2">
@@ -113,7 +113,7 @@ export default function ContactForm() {
         >
           {busy ? "Sending…" : "Send message"}
         </button>
-        <p className="text-xs text-[#7a8aa0] max-w-xs leading-relaxed">
+        <p className="text-xs text-[#5f6f86] max-w-xs leading-relaxed">
           Your message and email are kept as a support ticket so we can follow up. See the <a href="/privacy" className="underline">privacy policy</a>.
         </p>
       </div>

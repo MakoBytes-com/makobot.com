@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
-import { getSetting, setSetting, getUserByEmail } from "@/lib/db";
+import { getSetting, setSetting } from "@/lib/db";
 
 // Runtime switches an admin can flip without a redeploy. Deliberately a short
 // allowlist — this endpoint must never become a way to write arbitrary keys.
@@ -25,8 +25,8 @@ export async function PATCH(req: NextRequest) {
   }
 
   const body = await req.json();
-  const me = session.user.email ? await getUserByEmail(session.user.email) : null;
-  const meId = me ? Number(me.id) : null;
+  // The signed-in account's users.id, bound at sign-in (lib/auth.ts).
+  const meId = Number(session.user.id) > 0 ? Number(session.user.id) : null;
 
   if (typeof body.downloadsEnabled === "boolean") {
     if (!ALLOWED.has("downloads_enabled")) {

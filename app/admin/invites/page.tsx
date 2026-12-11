@@ -130,7 +130,7 @@ export default function AdminInvitesPage() {
     <div className="max-w-6xl">
       <div className="flex items-baseline justify-between mb-6">
         <h1 className="text-2xl font-bold">Invitations</h1>
-        <p className="text-xs text-[#7a8aa0]" aria-live="polite">
+        <p className="text-xs text-[#5f6f86]" aria-live="polite">
           {loadError ? <span className="text-[#a8232b]">Refresh failed: {loadError}</span> : `Updated ${ago(new Date(loadedAt).toISOString())} · refreshes every 30 s`}
         </p>
       </div>
@@ -193,7 +193,7 @@ export default function AdminInvitesPage() {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="text-left text-xs uppercase tracking-wider text-[#7a8aa0]">
+                <tr className="text-left text-xs uppercase tracking-wider text-[#5f6f86]">
                   <th className="py-2 pr-3">Person</th><th className="py-2 pr-3">Status</th><th className="py-2 pr-3">Downloaded</th>
                   <th className="py-2 pr-3">Last check-in</th><th className="py-2 pr-3">Build</th><th className="py-2 pr-3">Computers</th><th className="py-2">Actions</th>
                 </tr>
@@ -203,8 +203,8 @@ export default function AdminInvitesPage() {
                   <tr key={i.id} className="border-t border-[#e4ebf3] align-top">
                     <td className="py-3 pr-3">
                       <div className="font-semibold text-[#1d3554]">{i.name}</div>
-                      <div className="text-[#7a8aa0]">{i.email || "no email"} · key …{i.key_hint}</div>
-                      {i.note && <div className="text-[#7a8aa0] italic">{i.note}</div>}
+                      <div className="text-[#5f6f86]">{i.email || "no email"} · key …{i.key_hint}</div>
+                      {i.note && <div className="text-[#5f6f86] italic">{i.note}</div>}
                     </td>
                     <td className="py-3 pr-3">
                       {i.status === "active"
@@ -217,7 +217,7 @@ export default function AdminInvitesPage() {
                     <td className="py-3 pr-3">
                       <div className="tabular-nums">{i.installs.length} of {data.maxInstalls}</div>
                       {i.installs.map((x) => (
-                        <div key={x.id} className="text-xs text-[#7a8aa0]">
+                        <div key={x.id} className="text-xs text-[#5f6f86]">
                           PC {x.installId} · {ago(x.lastSeenAt)} · b{x.build ?? "?"}{" "}
                           <button className="underline text-[#a8232b]" onClick={() => confirm("Forget this computer? It must check in again to use a slot.") && act("Forget computer", { action: "removeInstall", id: i.id, installRowId: x.id })}>forget</button>
                         </div>
@@ -228,6 +228,18 @@ export default function AdminInvitesPage() {
                         ? <button className={red} disabled={!!busy} onClick={() => switchOff(i)}>Switch off</button>
                         : <button className={plain} disabled={!!busy} onClick={() => act("Switch on", { action: "on", id: i.id })}>Switch on</button>}
                       <button className={plain} disabled={!!busy} onClick={() => reissue(i)}>New key + link</button>
+                      {i.status !== "active" && (
+                        <button
+                          className={red}
+                          disabled={!!busy}
+                          onClick={() =>
+                            prompt(`Delete ${i.name}'s invitation for good?\n\nIts name, email, note and every computer record are erased (the privacy policy promises this on request). This cannot be undone. Type DELETE to confirm.`) === "DELETE" &&
+                            act("Delete", { action: "delete", id: i.id })
+                          }
+                        >
+                          Delete
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -257,7 +269,7 @@ export default function AdminInvitesPage() {
         ) : (
           <table className="w-full text-sm">
             <thead>
-              <tr className="text-left text-xs uppercase tracking-wider text-[#7a8aa0]">
+              <tr className="text-left text-xs uppercase tracking-wider text-[#5f6f86]">
                 <th className="py-2 pr-3">Build</th><th className="py-2 pr-3">Uploaded</th><th className="py-2 pr-3">Size</th><th className="py-2 pr-3">State</th><th className="py-2">Actions</th>
               </tr>
             </thead>

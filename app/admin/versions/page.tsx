@@ -97,7 +97,7 @@ export default function AdminVersionsPage() {
         </button>
       </div>
 
-      <p className="text-sm text-[#777777] mb-6 max-w-3xl">
+      <p className="text-sm text-[#5e5e5e] mb-6 max-w-3xl">
         Each row is a published MakoBot build. Flip a row to{" "}
         <span className="text-[#F59E0B] font-mono">DEPRECATED</span> to show a
         soft yellow banner to users on that build (recommend they update). Flip
@@ -111,7 +111,7 @@ export default function AdminVersionsPage() {
       {showAdd && (
         <div className="bg-[#f8f9fb] rounded-xl border border-[#dbdbdb] p-4 mb-6 flex gap-3 items-end">
           <div>
-            <label className="block text-xs text-[#777777] mb-1">Version</label>
+            <label className="block text-xs text-[#5e5e5e] mb-1">Version</label>
             <input
               value={addVersion}
               onChange={(e) => setAddVersion(e.target.value)}
@@ -120,7 +120,7 @@ export default function AdminVersionsPage() {
             />
           </div>
           <div>
-            <label className="block text-xs text-[#777777] mb-1">Build #</label>
+            <label className="block text-xs text-[#5e5e5e] mb-1">Build #</label>
             <input
               value={addBuild}
               onChange={(e) => setAddBuild(e.target.value)}
@@ -138,9 +138,9 @@ export default function AdminVersionsPage() {
       )}
 
       {loading ? (
-        <p className="text-[#777777]">Loading...</p>
+        <p className="text-[#5e5e5e]">Loading...</p>
       ) : versions.length === 0 ? (
-        <div className="bg-[#f8f9fb] rounded-xl border border-[#dbdbdb] p-8 text-center text-[#777777]">
+        <div className="bg-[#f8f9fb] rounded-xl border border-[#dbdbdb] p-8 text-center text-[#5e5e5e]">
           No versions registered yet. Register Build 102 + future builds with{" "}
           <span className="text-[#0061aa] font-mono">+ Register Version</span> above.
         </div>
@@ -148,7 +148,7 @@ export default function AdminVersionsPage() {
         <div className="bg-[#f8f9fb] rounded-xl border border-[#dbdbdb] overflow-hidden">
           <table className="w-full text-sm">
             <thead>
-              <tr className="bg-[#ffffff] text-[#777777] text-xs uppercase tracking-wider">
+              <tr className="bg-[#ffffff] text-[#5e5e5e] text-xs uppercase tracking-wider">
                 <th className="text-left px-4 py-3 font-medium">Build</th>
                 <th className="text-left px-4 py-3 font-medium">Version</th>
                 <th className="text-left px-4 py-3 font-medium">Status</th>
@@ -163,10 +163,10 @@ export default function AdminVersionsPage() {
                   <td className="px-4 py-3 text-[#0061aa] font-mono font-bold">{v.build_number}</td>
                   <td className="px-4 py-3 text-[#555555] font-mono">{v.version}</td>
                   <td className="px-4 py-3">{statusPill(v.status)}</td>
-                  <td className="px-4 py-3 text-[#777777] text-xs max-w-md truncate">
-                    {v.message || <span className="text-[#777777]">—</span>}
+                  <td className="px-4 py-3 text-[#5e5e5e] text-xs max-w-md truncate">
+                    {v.message || <span className="text-[#5e5e5e]">—</span>}
                   </td>
-                  <td className="px-4 py-3 text-[#999999] text-xs whitespace-nowrap">
+                  <td className="px-4 py-3 text-[#666666] text-xs whitespace-nowrap">
                     {new Date(v.released_at).toLocaleDateString()}
                   </td>
                   <td className="px-4 py-3 text-right">

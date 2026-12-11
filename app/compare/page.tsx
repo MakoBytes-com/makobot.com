@@ -32,7 +32,7 @@ export default function ComparePage() {
           rented server. It is an assistant on your own PC.
         </p>
 
-        <p className="text-base text-[#777777] text-center max-w-2xl">
+        <p className="text-base text-[#5e5e5e] text-center max-w-2xl">
           Here is what the alternatives do well, where they overlap with it,
           and where it is genuinely different.
         </p>
@@ -169,7 +169,7 @@ export default function ComparePage() {
             </div>
           </div>
 
-          <p className="text-xs text-[#999999] mt-4 text-center">
+          <p className="text-xs text-[#666666] mt-4 text-center">
             Based on each product&apos;s public documentation, September 2026. Grok Bot: xAI&apos;s own pages, December 2026.
           </p>
         </div>
@@ -286,11 +286,11 @@ function Row({
       {cells.map((v, i) => (
         <td key={i} className="py-3 px-3 text-center">
           {v === true ? (
-            <span className="text-[#10B981] font-bold text-lg">✓</span>
+            <span className="text-[#007956] font-bold text-lg">✓</span>
           ) : v === false ? (
-            <span className="text-[#999999] font-bold text-lg">✗</span>
+            <span className="text-[#666666] font-bold text-lg">✗</span>
           ) : (
-            <span className="text-xs text-[#777777] italic">{v}</span>
+            <span className="text-xs text-[#5e5e5e] italic">{v}</span>
           )}
         </td>
       ))}

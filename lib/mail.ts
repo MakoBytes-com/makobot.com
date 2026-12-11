@@ -68,12 +68,21 @@ export async function sendMail(input: { to: string; subject: string; text: strin
       return { ok: false, error: why };
     }
 
-    const bounced = json.result?.permanent_bounces ?? [];
-    const suppressed = json.result?.suppressed_recipients ?? [];
-    if (bounced.includes(input.to) || suppressed.includes(input.to)) {
-      const why = bounced.includes(input.to) ? "That address bounced permanently." : "That address is on the suppression list.";
+    // Sent only when Cloudflare lists the recipient as delivered or queued
+    // (audit round 1b): a 200 can still carry a bounce or a suppression, or
+    // name nobody at all. Compared case-insensitively.
+    const norm = (list?: string[]) => (Array.isArray(list) ? list.map((a) => String(a).toLowerCase()) : []);
+    const to = input.to.trim().toLowerCase();
+    const bounced = norm(json.result?.permanent_bounces);
+    const suppressed = norm(json.result?.suppressed_recipients);
+    if (bounced.includes(to) || suppressed.includes(to)) {
+      const why = bounced.includes(to) ? "That address bounced permanently." : "That address is on the suppression list.";
       console.error("[mail] not deliverable:", input.to, why);
       return { ok: false, error: why };
+    }
+    if (!norm(json.result?.delivered).includes(to) && !norm(json.result?.queued).includes(to)) {
+      console.error("[mail] Cloudflare did not report the recipient as delivered or queued:", input.to, JSON.stringify(json.result ?? null));
+      return { ok: false, error: "Cloudflare did not confirm delivery to that address." };
     }
 
     return { ok: true, messageId: json.result?.message_id };

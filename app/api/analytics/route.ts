@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { trackPageView, BOT_UA_RX } from "@/lib/db";
+import { ipOf } from "@/lib/ratelimit";
 
 // Build 316 audit (MEDIUM): this is an unauthenticated public POST — cap every
 // stored field so it can't be scripted with megabyte strings to bloat the DB.
@@ -39,7 +40,7 @@ export async function POST(req: NextRequest) {
     const capped = cap(path, 500);
     const safePath = capped && capped.startsWith("/invite/") ? "/invite/[private]" : capped;
     if (!safePath) return NextResponse.json({ ok: false }, { status: 400 });
-    const ip = (req.headers.get("x-forwarded-for")?.split(",")[0] || req.headers.get("x-real-ip") || "unknown").slice(0, 100);
+    const ip = ipOf(req) ?? "unknown";
     const userAgent = (req.headers.get("user-agent") || "unknown").slice(0, 500);
 
     if (BOT_UA.test(userAgent)) return NextResponse.json({ ok: true });
