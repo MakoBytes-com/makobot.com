@@ -154,8 +154,8 @@ export default function TermsPage() {
           <section>
             <H>The website, support, and what you send us</H>
             <p>
-              Anyone can sign in at makobot.com with Google or GitHub, which creates a website account tied to that sign-in. Mako Logics staff can
-              also sign in with their Mako Logics Microsoft work account; it accepts no other Microsoft accounts. You can link another sign-in
+              Anyone can sign in at makobot.com with Google, GitHub or a Microsoft account, which creates a website account tied to that sign-in.
+              You can link another sign-in
               method, or remove one, under &ldquo;Sign-in methods&rdquo; (this needs a sign-in from the last 10 minutes); removing one signs your account
               out everywhere, and so does &ldquo;Sign out everywhere&rdquo;. You are responsible for the sign-in methods linked to your account. When
               you use the contact page or choose &ldquo;Talk to a person&rdquo; in the Help chat, the messages you send become part of a support

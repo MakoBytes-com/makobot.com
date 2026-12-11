@@ -80,7 +80,7 @@ export default function GetKeyPage() {
             )
           ) : (
             <span>
-              Site admin? Sign in with{" "}
+              Sign in with{" "}
               <button type="button" onClick={() => signInWith("google")} className="underline hover:no-underline">
                 Google
               </button>

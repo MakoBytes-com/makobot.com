@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { needsReauth, ReauthButton } from "../reauth";
+import { needsReauth, ReauthButton, REAUTH_MESSAGE } from "../reauth";
 import { outcomeUnknown, unknownOutcomeMessage, readAnswer, answerConfirms, answerError } from "@/lib/admin-outcome";
 import { parseMinBuild, MIN_BUILD_ERROR } from "@/lib/min-build";
 
@@ -43,7 +43,7 @@ export default function AdminInvitesPage() {
   const [made, setMade] = useState<{ name: string; email: string | null; key: string; link: string } | null>(null);
   const [form, setForm] = useState({ name: "", email: "", note: "" });
   const [loadedAt, setLoadedAt] = useState<number>(0);
-  // Actions that cut someone off need a sign-in from the last 10 minutes (audit round 3, Claude M2).
+  // A 403: the 12-hour admin sign-in has run out (app/admin/reauth.tsx).
   const [reauthFor, setReauthFor] = useState("");
 
   // True only when the page's data was read from the server just now (round 3n).
@@ -77,7 +77,7 @@ export default function AdminInvitesPage() {
     try {
       const r = await fetch("/api/admin/invites", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const j = await readAnswer(r);
-      if (needsReauth(r.status, j ?? {})) {
+      if (needsReauth(r.status)) {
         setReauthFor(label);
         return null;
       }
@@ -164,7 +164,7 @@ export default function AdminInvitesPage() {
 
       {reauthFor && (
         <p role="alert" className="mb-6 rounded-lg border border-[#ffcaca] bg-[#fef2f2] px-4 py-3 text-sm text-[#a8232b]">
-          &quot;{reauthFor}&quot; was not done: for safety it needs a sign-in from the last 10 minutes. Sign in again, then press it again.
+          &quot;{reauthFor}&quot; was not done. {REAUTH_MESSAGE}
           <ReauthButton redirectTo="/admin/invites" />
         </p>
       )}

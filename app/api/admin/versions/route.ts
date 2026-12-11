@@ -8,11 +8,10 @@ import {
 } from "@/lib/db";
 import { refreshShownBuild } from "@/lib/build";
 import { badJsonBody, readJsonObject, refuseUnlessSameOriginJson } from "@/lib/request-guard";
-import { isFreshSignIn, REAUTH_BODY } from "@/lib/fresh-sign-in";
 import { actorName, adminNotice, sendNoticesSoon } from "@/lib/admin-notice";
 
-// Blocking a build stops every copy running it: that needs a sign-in from
-// the last 10 minutes, and ALERT_EMAIL is told (audit round 3, Claude M2).
+// Blocking a build stops every copy running it: ALERT_EMAIL is told (audit
+// round 3, Claude M2).
 
 // Admin CRUD for the app_versions kill-switch table. Any change can move the
 // latest approved build, which the site prints — so each one refreshes it.
@@ -44,7 +43,6 @@ export async function POST(req: NextRequest) {
     const status = body.status === "ok" || body.status === "deprecated" || body.status === "blocked"
       ? body.status : "ok";
     const message = typeof body.message === "string" ? body.message : null;
-    if (status === "blocked" && !isFreshSignIn(session.user.authAt)) return NextResponse.json(REAUTH_BODY, { status: 403 });
 
     await ensureAppVersionsTable();
     // A block's notice is saved in the same transaction as the new row (audit round 3j), then sent.
@@ -77,7 +75,6 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "version + status (ok/deprecated/blocked) required" }, { status: 400 });
     }
     const message = typeof body.message === "string" ? body.message : null;
-    if (status === "blocked" && !isFreshSignIn(session.user.authAt)) return NextResponse.json(REAUTH_BODY, { status: 403 });
     const notice = status === "blocked" ? adminNotice({ actor: actorName(session.user), action: "Blocked a MakoBot build", target: `version ${version.slice(0, 40)}` }) : undefined;
     if (!(await setAppVersionStatus(version, status, message, notice))) {
       return NextResponse.json({ error: `There is no version ${version.slice(0, 40)}. Nothing was changed.` }, { status: 404 });

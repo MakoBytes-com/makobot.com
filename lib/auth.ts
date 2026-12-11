@@ -2,27 +2,18 @@ import NextAuth from "next-auth";
 import Google from "next-auth/providers/google";
 import GitHub from "next-auth/providers/github";
 import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
-import { microsoftConfig, microsoftEmailIsTrusted, microsoftTenantMatches, MICROSOFT_PROVIDER_ID } from "./microsoft-signin";
+import { adminSessionStillValid, isAdminMicrosoftAccount, microsoftConfig, microsoftEmailIsTrusted, MICROSOFT_PROVIDER_ID } from "./microsoft-signin";
 import { cookies } from "next/headers";
-import { findOrCreateUser, findUserIdForIdentity, promoteOwnerIfBound, LinkRefusedError, SignInUnavailableError, type SignInProvider } from "./db";
+import { findOrCreateUser, findUserIdForIdentity, makeSoleAdmin, LinkRefusedError, SignInUnavailableError, type SignInProvider } from "./db";
 import { claimsForSignIn, recheckSession, type SessionClaims } from "./session-check";
 import { completeLink, linkResultUrl, linkTokenFrom, LINK_COOKIE_PATH, LINK_COOKIE_PLAIN, LINK_COOKIE_SECURE } from "./account-link";
 
-// Owner-email allowlist. Comma-separated list of emails in OWNER_EMAILS env var.
-// On every sign-in we re-assert is_admin = true for these accounts so a bad
-// migration, accidental UPDATE, or someone clearing the flag in the DB can't
-// lock the owner out of /admin. Auto-promotion runs only on a successful
-// OAuth sign-in, never via session-only callbacks (so a stolen session
-// can't escalate). Since audit round 1d each allowlisted email is bound to the
-// provider identity (Google sub / GitHub id) first seen for it with a
-// provider-proven email, so the email alone, arriving from a different
-// identity, promotes nobody. A method linked later never becomes an owner
-// identity (audit round 2, M3), and a bound identity is recognised by its
-// stable id whatever email it reports later (round 1f).
-const OWNER_EMAILS = (process.env.OWNER_EMAILS || "")
-  .split(",")
-  .map(e => e.trim().toLowerCase())
-  .filter(Boolean);
+// ONE admin, ONE way in (2026-12-11): the admin area opens only for a
+// session signed in with his Mako Logics Microsoft account, recognised by its
+// object id (ADMIN_MICROSOFT_OID) in a validated Microsoft ID token, for
+// ADMIN_SESSION_SECONDS after that sign-in (lib/microsoft-signin.ts). Google,
+// GitHub, emails and the users.is_admin flag can never make anyone an admin.
+// This replaced the OWNER_EMAILS allowlist and its owner bindings.
 
 /**
  * True only when the sign-in provider says it has verified this email.
@@ -149,9 +140,9 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       if (!profile || !account?.providerAccountId) return false;
       const provider = toSignInProvider(account.provider);
       if (!provider) return false;
-      // Microsoft: the token must be from the Mako Logics tenant (the app is
-      // single-tenant already; checked again here).
-      if (provider === "microsoft" && !microsoftTenantMatches((profile as { tid?: unknown }).tid)) return false;
+      // Microsoft: any Microsoft account may sign in (customers); the ID token
+      // was validated by Auth.js against the tenant that issued it. Admin is
+      // decided separately (isAdminMicrosoftAccount), never by the tenant alone.
       // Auth.js falls back to a random id when the profile has none; that
       // would make a new account on every sign-in, so insist on the real one
       // (Google "sub", GitHub numeric id), which users.google_id already holds.
@@ -217,22 +208,16 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       // passes this same user object to it during the same sign-in.
       (user as { dbUserId?: number }).dbUserId = dbUserId;
 
-      // Owner auto-promote, bound to the stable provider ids recorded for each
-      // OWNER_EMAILS address (lib/db.ts promoteOwnerIfBound): a bound identity
-      // is recognised by its id whatever email it reports today, and an
-      // allowlisted email arriving with a different id gains nothing.
-      try {
-        await promoteOwnerIfBound({
-          ownerEmails: OWNER_EMAILS,
-          email,
-          provider,
-          accountId,
-          userId: dbUserId,
-          emailTrusted: proven,
-        });
-      } catch (err) {
-        // Never block sign-in on this; an admin can be set by hand.
-        console.error("[auth] owner promotion check failed:", err);
+      // The admin's own Microsoft sign-in: this account becomes the one
+      // is_admin account (a mirror for database-side checks; access itself
+      // comes from the session, see the jwt callback).
+      if (provider === "microsoft" && isAdminMicrosoftAccount(profile as { tid?: unknown; oid?: unknown; acct?: unknown })) {
+        try {
+          await makeSoleAdmin(dbUserId);
+        } catch (err) {
+          // Never block the sign-in on the mirror; the session is still the admin.
+          console.error("[auth] admin flag mirror failed:", err);
+        }
       }
 
       return true;
@@ -243,8 +228,8 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     // Returning null signs the browser out (Auth.js clears the cookie), so a
     // token from before this change, a deleted account, an unlinked method,
     // or an admin change all lead straight back to the sign-in buttons.
-    async jwt({ token, user, account }) {
-      const t = token as typeof token & Partial<SessionClaims>;
+    async jwt({ token, user, account, profile }) {
+      const t = token as typeof token & Partial<SessionClaims> & { adminOid?: string };
       if (account) {
         const provider = toSignInProvider(account.provider);
         if (!provider || !account.providerAccountId) return null;
@@ -252,10 +237,17 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         let uid = (user as { dbUserId?: number } | undefined)?.dbUserId;
         if (!uid) uid = (await findUserIdForIdentity(provider, accountId)) ?? undefined;
         const claims = uid ? await claimsForSignIn(uid, provider, accountId) : null;
+        if (!claims) return null;
         // When this sign-in happened (Unix seconds). Only a real provider
-        // sign-in sets it; re-checks keep it. Linking a method, unlinking one
-        // and granting admin need it to be recent (audit round 2, M3).
-        return claims ? Object.assign(t, claims, { authAt: Math.floor(Date.now() / 1000) }) : null;
+        // sign-in sets it; re-checks keep it. Admin rights last
+        // ADMIN_SESSION_SECONDS from it; linking a method needs it recent.
+        const authAt = Math.floor(Date.now() / 1000);
+        // The admin's object id is recorded ONLY from this sign-in's validated
+        // Microsoft ID token, and only when it is the configured admin.
+        const p = (profile ?? {}) as { tid?: unknown; oid?: unknown; acct?: unknown };
+        const adminOid = provider === "microsoft" && isAdminMicrosoftAccount(p) && typeof p.oid === "string" ? p.oid.toLowerCase() : undefined;
+        if (!adminOid) delete t.adminOid;
+        return Object.assign(t, claims, { authAt, isAdmin: adminSessionStillValid(adminOid, authAt) }, adminOid ? { adminOid } : {});
       }
       let claims: SessionClaims | null;
       try {
@@ -267,7 +259,12 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         console.error("[auth] session re-check failed; no rights for this request:", err);
         return Object.assign(t, { checkFailed: true });
       }
-      return claims ? Object.assign(t, claims, { checkFailed: false }) : null;
+      if (!claims) return null;
+      // Admin: signed in with Microsoft, as the configured admin, within the
+      // last ADMIN_SESSION_SECONDS. Past that the person stays signed in as an
+      // ordinary user and the admin area asks for the Microsoft sign-in again.
+      const isAdmin = claims.idp.startsWith("microsoft:") && adminSessionStillValid(t.adminOid, (t as { authAt?: unknown }).authAt);
+      return Object.assign(t, claims, { isAdmin, checkFailed: false });
     },
     async session({ session, token }) {
       // Only reached with a token the jwt callback just re-checked (or one it

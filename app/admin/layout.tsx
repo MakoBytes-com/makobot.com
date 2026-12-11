@@ -1,6 +1,8 @@
 "use client";
 
-import { useSession, signOut } from "next-auth/react";
+import { useSession, signIn, signOut } from "next-auth/react";
+import { authJsProviderId } from "../use-microsoft-signin";
+import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { Logo, Avatar } from "../components";
@@ -17,9 +19,29 @@ const navItems = [
   { href: "/admin/waitlist", label: "Waitlist", icon: "📬" },
 ];
 
+/** How long after the Microsoft sign-in admin rights last (lib/microsoft-signin.ts ADMIN_SESSION_SECONDS). */
+const ADMIN_SESSION_MS = 12 * 60 * 60 * 1000;
+
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const { data: session, status } = useSession();
   const pathname = usePathname();
+  const authAt = session?.user?.authAt ?? 0;
+  const endsAt = authAt > 0 ? authAt * 1000 + ADMIN_SESSION_MS : 0;
+  const [now, setNow] = useState(() => Date.now());
+
+  // The server stops admin rights 12 hours after the Microsoft sign-in. An
+  // open tab switches to "Sign in with Microsoft" at that moment by itself,
+  // rather than showing controls that only answer "Forbidden" (ChatGPT
+  // review, 2026-12-11). Display only: every admin request is checked on the
+  // server regardless.
+  useEffect(() => {
+    if (!endsAt) return;
+    const wait = endsAt - Date.now() + 1_000;
+    if (wait <= 0 || wait >= 2 ** 31 - 1) return;
+    const t = setTimeout(() => setNow(Date.now()), wait);
+    return () => clearTimeout(t);
+  }, [endsAt]);
+  const expired = endsAt > 0 && now >= endsAt;
 
   if (status === "loading") {
     return (
@@ -29,14 +51,23 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     );
   }
 
-  if (!session?.user?.isAdmin) {
+  if (!session?.user?.isAdmin || expired) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center px-6">
         <Logo size={64} />
-        <h1 className="text-2xl font-bold mt-6 mb-2">Admin Access Required</h1>
+        <h1 className="text-2xl font-bold mt-6 mb-2">Admin sign-in</h1>
         <p className="text-[#5e5e5e] text-center max-w-md">
-          You need admin privileges to access this page. Sign in with an admin account or contact the site owner.
+          The admin area opens only for the site owner&apos;s Mako Logics Microsoft account. Admin access lasts 12 hours after you sign in,
+          then you sign in again.
         </p>
+        {/* The one way in (2026-12-11): Microsoft, then straight back to this page. */}
+        <button
+          type="button"
+          onClick={() => void signIn(authJsProviderId("microsoft"), { redirectTo: pathname || "/admin" })}
+          className="mt-6 px-6 py-3 rounded-lg bg-[#0061aa] hover:bg-[#004d88] text-white text-base font-semibold transition-colors focus:outline-2 focus:outline-offset-2 focus:outline-[#3a94d6]"
+        >
+          Sign in with Microsoft
+        </button>
         <Link href="/" className="mt-6 text-sm text-[#0061aa] hover:text-[#004d88]">
           &larr; Back to makobot.com
         </Link>
