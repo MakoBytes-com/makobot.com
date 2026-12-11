@@ -33,11 +33,34 @@ export interface EmailSpec {
   blocks: EmailBlock[];
   /** A closing line under the blocks, before the footer. */
   outro?: string;
+  /**
+   * Set ONLY for a commercial (marketing) message, such as a "MakoBot is
+   * back" note to the waitlist (audit round 2, L14). US CAN-SPAM then needs
+   * a valid postal address and a working unsubscribe link in every copy, so
+   * renderEmail refuses to build one without both: the address comes from
+   * MAIL_POSTAL_ADDRESS (owner-supplied; a PO box is fine; never a home
+   * address), the link from here. Support replies and alerts are
+   * transactional and leave this unset.
+   */
+  commercial?: { unsubscribeUrl: string };
+}
+
+/** Thrown when a commercial email is built without what the law requires in it. */
+export class CommercialEmailNotAllowedError extends Error {}
+
+function commercialFooter(spec: EmailSpec): { address: string; unsubscribeUrl: string } | null {
+  if (!spec.commercial) return null;
+  const address = (process.env.MAIL_POSTAL_ADDRESS || "").trim();
+  const unsubscribeUrl = (spec.commercial.unsubscribeUrl || "").trim();
+  if (!address) throw new CommercialEmailNotAllowedError("A marketing email needs a postal address in it (CAN-SPAM): set MAIL_POSTAL_ADDRESS first.");
+  if (!/^https:\/\//.test(unsubscribeUrl)) throw new CommercialEmailNotAllowedError("A marketing email needs a working https unsubscribe link (CAN-SPAM).");
+  return { address, unsubscribeUrl };
 }
 
 const FONT = "'Segoe UI Variable Text','Segoe UI',system-ui,-apple-system,Roboto,Helvetica,Arial,sans-serif";
 
 export function renderEmail(spec: EmailSpec): { html: string; text: string } {
+  const commercial = commercialFooter(spec);
   const parts: string[] = [];
   const plain: string[] = [];
 
@@ -110,6 +133,7 @@ export function renderEmail(spec: EmailSpec): { html: string; text: string } {
   <tr><td style="background:#ffffff;border:1px solid #cfd9e5;border-top:1px solid #e4ebf3;border-radius:0 0 12px 12px;padding:16px 28px 20px;">
     <p style="margin:0;font-size:12.5px;line-height:1.6;color:#5f6f86;">Mako Logics LLC &middot; Montgomery, Texas<br>
     <a href="mailto:support@makobot.com" style="color:#0061aa;text-decoration:none;">support@makobot.com</a> &middot; <a href="${SITE}" style="color:#0061aa;text-decoration:none;">makobot.com</a></p>
+    ${commercial ? `<p style="margin:8px 0 0;font-size:12.5px;line-height:1.6;color:#5f6f86;">${escapeHtml(commercial.address)}<br><a href="${escapeHtml(commercial.unsubscribeUrl)}" style="color:#0061aa;">Unsubscribe</a></p>` : ""}
   </td></tr>
 </table>
 </td></tr>
@@ -117,7 +141,7 @@ export function renderEmail(spec: EmailSpec): { html: string; text: string } {
 </body>
 </html>`;
 
-  const text = [spec.kicker ? spec.kicker.toUpperCase() : null, spec.title, "", ...plain, spec.outro ?? null, "", "--", "Mako Logics LLC, Montgomery, Texas", "support@makobot.com | makobot.com"]
+  const text = [spec.kicker ? spec.kicker.toUpperCase() : null, spec.title, "", ...plain, spec.outro ?? null, "", "--", "Mako Logics LLC, Montgomery, Texas", "support@makobot.com | makobot.com", ...(commercial ? [commercial.address, `Unsubscribe: ${commercial.unsubscribeUrl}`] : [])]
     .filter((l): l is string => l !== null)
     .join("\n")
     .replace(/\n{3,}/g, "\n\n");

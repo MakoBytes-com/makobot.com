@@ -2,6 +2,8 @@
 import { Avatar } from "../../components";
 
 import { useEffect, useState } from "react";
+import { signIn, useSession } from "next-auth/react";
+import { authJsProviderId } from "../../use-microsoft-signin";
 
 interface User {
   id: number;
@@ -27,10 +29,26 @@ export default function AdminUsersPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  // A failed load is said as such, never shown as "No users yet" (ChatGPT round 2, L5).
+  const [loadError, setLoadError] = useState("");
+  // Granting admin needs a sign-in from the last 10 minutes (audit round 2, M3).
+  const [needReauth, setNeedReauth] = useState(false);
+  const { data: session } = useSession();
+
   useEffect(() => {
-    fetch("/api/admin/users")
-      .then((r) => r.json())
-      .then((data) => setUsers(data.users || []))
+    fetch("/api/admin/users", { cache: "no-store" })
+      .then(async (r) => {
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok || !Array.isArray(data.users)) {
+          throw new Error(
+            r.status === 401 || r.status === 403
+              ? "Could not load users: you are signed out or no longer an admin. Reload the page and sign in again."
+              : data.error || `Could not load users (HTTP ${r.status}).`,
+          );
+        }
+        setUsers(data.users);
+      })
+      .catch((e: unknown) => setLoadError(e instanceof Error ? e.message : "Could not load users."))
       .finally(() => setLoading(false));
   }, []);
 
@@ -47,9 +65,11 @@ export default function AdminUsersPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        setNeedReauth(res.status === 403 && data.reauth === true);
         setError(data.error || `Could not change admin access (HTTP ${res.status}). Nothing was changed.`);
         return;
       }
+      setNeedReauth(false);
       setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, is_admin: data.isAdmin === true } : u)));
     } catch (e) {
       setError((e as Error).message || "Could not change admin access. Nothing was changed.");
@@ -73,7 +93,7 @@ export default function AdminUsersPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId: confirming.id }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error || "Could not delete this user.");
         return;
@@ -81,8 +101,7 @@ export default function AdminUsersPage() {
       setUsers((prev) => prev.filter((u) => u.id !== confirming.id));
       const r = data.removed || {};
       setNotice(
-        `Deleted ${data.email}. Revoked ${r.keysRevoked ?? 0} licence key(s), ` +
-          `removed ${r.listingsDeleted ?? 0} listing(s) and ${r.commentsDeleted ?? 0} comment(s). ` +
+        `Deleted ${data.email}. Revoked ${r.keysRevoked ?? 0} licence key(s). ` +
           `${r.downloadsDetached ?? 0} download record(s) kept for stats but no longer linked to anyone.`
       );
       setConfirming(null);
@@ -126,11 +145,24 @@ export default function AdminUsersPage() {
       {error && !confirming && (
         <div role="alert" className="mb-6 rounded-lg border border-[#ffcaca] bg-[#fef2f2] px-4 py-3 text-sm text-[#a8232b]">
           {error}
+          {needReauth && (
+            <button
+              type="button"
+              onClick={() => void signIn(authJsProviderId(session?.user?.signInProvider ?? "google"), { redirectTo: "/admin/users" })}
+              className="ml-3 px-3 py-1 rounded-lg border border-[#a8232b]/40 font-semibold hover:bg-white"
+            >
+              Sign in again
+            </button>
+          )}
         </div>
       )}
 
       {loading ? (
         <p className="text-[#5e5e5e]">Loading users...</p>
+      ) : loadError ? (
+        <p role="alert" className="rounded-lg border border-[#ffcaca] bg-[#fef2f2] px-4 py-3 text-sm text-[#a8232b]">
+          {loadError}
+        </p>
       ) : (
         <div className="bg-[#f8f9fb] rounded-xl border border-[#dbdbdb] overflow-hidden">
           <div className="overflow-x-auto">

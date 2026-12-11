@@ -1,8 +1,10 @@
 import NextAuth from "next-auth";
 import Google from "next-auth/providers/google";
 import GitHub from "next-auth/providers/github";
+import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
+import { microsoftConfig, microsoftEmailIsTrusted, microsoftTenantMatches, MICROSOFT_PROVIDER_ID } from "./microsoft-signin";
 import { cookies } from "next/headers";
-import { findOrCreateUser, findUserIdForIdentity, promoteOwnerIfBound, LinkRefusedError, type SignInProvider } from "./db";
+import { findOrCreateUser, findUserIdForIdentity, promoteOwnerIfBound, LinkRefusedError, SignInUnavailableError, type SignInProvider } from "./db";
 import { claimsForSignIn, recheckSession, type SessionClaims } from "./session-check";
 import { completeLink, linkResultUrl, linkTokenFrom, LINK_COOKIE_PATH, LINK_COOKIE_PLAIN, LINK_COOKIE_SECURE } from "./account-link";
 
@@ -14,8 +16,8 @@ import { completeLink, linkResultUrl, linkTokenFrom, LINK_COOKIE_PATH, LINK_COOK
 // can't escalate). Since audit round 1d each allowlisted email is bound to the
 // provider identity (Google sub / GitHub id) first seen for it with a
 // provider-proven email, so the email alone, arriving from a different
-// identity, promotes nobody. More identities are added only by the signed-in
-// owner linking them (round 1e), and a bound identity is recognised by its
+// identity, promotes nobody. A method linked later never becomes an owner
+// identity (audit round 2, M3), and a bound identity is recognised by its
 // stable id whatever email it reports later (round 1f).
 const OWNER_EMAILS = (process.env.OWNER_EMAILS || "")
   .split(",")
@@ -37,6 +39,9 @@ async function providerVerifiedEmail(
   const email = (profile.email || "").trim().toLowerCase();
   if (!email) return false;
   if (provider === "google") return profile.email_verified === true;
+  // Microsoft: proof is the tenant, membership and staff domain, checked by
+  // emailIsTrusted (lib/microsoft-signin.ts); there is no per-address flag.
+  if (provider === "microsoft") return true;
   if (provider === "github") {
     if (!accessToken) return false;
     try {
@@ -67,9 +72,18 @@ async function providerVerifiedEmail(
 export function emailIsTrusted(provider: SignInProvider, email: string, hd: unknown): boolean {
   const domain = email.trim().toLowerCase().split("@")[1] || "";
   if (!domain) return false;
+  // For Microsoft, `hd` carries the ID token's { tid, acct } claims.
+  if (provider === "microsoft") return microsoftEmailIsTrusted(email, (hd && typeof hd === "object" ? hd : {}) as { tid?: unknown; acct?: unknown });
   if (provider === "github") return true;
   if (domain === "gmail.com" || domain === "googlemail.com") return true;
   return typeof hd === "string" && hd.trim().toLowerCase() === domain;
+}
+
+/** Auth.js's provider id to ours; null for anything we do not accept. */
+function toSignInProvider(id: string | undefined): SignInProvider | null {
+  if (id === "google" || id === "github") return id;
+  if (id === MICROSOFT_PROVIDER_ID && microsoftConfig()) return "microsoft";
+  return null;
 }
 
 /** Where a refused sign-in sends the person: the sign-in page explains it. */
@@ -97,7 +111,7 @@ async function handleLinkCallback(provider: SignInProvider, accountId: string, e
   const session = await auth();
   const sessionUserId = Number(session?.user?.id);
   const uid = Number.isInteger(sessionUserId) ? sessionUserId : 0;
-  const result = await completeLink({ token, sessionUserId: uid, provider, accountId, email, emailTrusted: uid > 0 && email ? await emailTrusted() : false, ownerEmails: OWNER_EMAILS });
+  const result = await completeLink({ token, sessionUserId: uid, provider, accountId, email, emailTrusted: uid > 0 && email ? await emailTrusted() : false });
   return result ? linkResultUrl(result) : null;
 }
 
@@ -111,16 +125,37 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       clientId: process.env.GITHUB_CLIENT_ID!,
       clientSecret: process.env.GITHUB_CLIENT_SECRET!,
     }),
+    // Sign in with Microsoft (audit round 2c): only when configured, and
+    // single-tenant (lib/microsoft-signin.ts). Only the OIDC scopes: the
+    // site needs no Graph access, and the profile below replaces the
+    // provider's own, which would call Graph for a photo the site never uses.
+    ...(() => {
+      const ms = microsoftConfig();
+      return ms
+        ? [
+            MicrosoftEntraID({
+              clientId: ms.clientId,
+              clientSecret: ms.clientSecret,
+              issuer: ms.issuer,
+              authorization: { params: { scope: "openid profile email" } },
+              profile: (p) => ({ id: p.sub, name: p.name ?? null, email: p.email ?? null, image: null }),
+            }),
+          ]
+        : [];
+    })(),
   ],
   callbacks: {
     async signIn({ user, profile, account }) {
       if (!profile || !account?.providerAccountId) return false;
-      if (account.provider !== "google" && account.provider !== "github") return false;
-      const provider: SignInProvider = account.provider;
+      const provider = toSignInProvider(account.provider);
+      if (!provider) return false;
+      // Microsoft: the token must be from the Mako Logics tenant (the app is
+      // single-tenant already; checked again here).
+      if (provider === "microsoft" && !microsoftTenantMatches((profile as { tid?: unknown }).tid)) return false;
       // Auth.js falls back to a random id when the profile has none; that
       // would make a new account on every sign-in, so insist on the real one
       // (Google "sub", GitHub numeric id), which users.google_id already holds.
-      const expectedId = provider === "google" ? profile.sub : profile.id != null ? String(profile.id) : null;
+      const expectedId = provider === "github" ? (profile.id != null ? String(profile.id) : null) : profile.sub;
       if (!expectedId || String(account.providerAccountId) !== String(expectedId)) return false;
       const accountId = String(account.providerAccountId);
       const email = (profile.email || "").trim();
@@ -134,7 +169,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       // linked can also sign in, and the last-method rule counts real ones.
       let trusted: boolean | null = null;
       const emailTrusted = async () =>
-        (trusted ??= email !== "" && emailIsTrusted(provider, email, (profile as { hd?: unknown }).hd) && (await providerVerifiedEmail(provider, profile, account.access_token)));
+        (trusted ??= email !== "" && emailIsTrusted(provider, email, provider === "microsoft" ? { tid: (profile as { tid?: unknown }).tid, acct: (profile as { acct?: unknown }).acct } : (profile as { hd?: unknown }).hd) && (await providerVerifiedEmail(provider, profile, account.access_token)));
 
       // Linking on purpose (audit round 1e, lib/account-link.ts): the person
       // pressed "Link Google/GitHub" while signed in. The identity is attached
@@ -172,6 +207,9 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         // account already has: no sign-in, a plain message pointing to
         // Sign-in methods (link it there while signed in the usual way).
         if (err instanceof LinkRefusedError) return linkRefusedUrl(provider);
+        // The linked-methods check could not run (audit round 2, L1): no new
+        // account, no sign-in, "try again in a minute".
+        if (err instanceof SignInUnavailableError) return "/get-key?error=try-again";
         throw err;
       }
       const dbUserId = Number(dbUser.id);
@@ -208,12 +246,16 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     async jwt({ token, user, account }) {
       const t = token as typeof token & Partial<SessionClaims>;
       if (account) {
-        if ((account.provider !== "google" && account.provider !== "github") || !account.providerAccountId) return null;
+        const provider = toSignInProvider(account.provider);
+        if (!provider || !account.providerAccountId) return null;
         const accountId = String(account.providerAccountId);
         let uid = (user as { dbUserId?: number } | undefined)?.dbUserId;
-        if (!uid) uid = (await findUserIdForIdentity(account.provider, accountId)) ?? undefined;
-        const claims = uid ? await claimsForSignIn(uid, account.provider, accountId) : null;
-        return claims ? Object.assign(t, claims) : null;
+        if (!uid) uid = (await findUserIdForIdentity(provider, accountId)) ?? undefined;
+        const claims = uid ? await claimsForSignIn(uid, provider, accountId) : null;
+        // When this sign-in happened (Unix seconds). Only a real provider
+        // sign-in sets it; re-checks keep it. Linking a method, unlinking one
+        // and granting admin need it to be recent (audit round 2, M3).
+        return claims ? Object.assign(t, claims, { authAt: Math.floor(Date.now() / 1000) }) : null;
       }
       let claims: SessionClaims | null;
       try {
@@ -242,6 +284,11 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       // placeholder (lib/db.ts): its session shows no email.
       session.user.email = t.email ?? "";
       session.user.isAdmin = t.isAdmin === true;
+      // For the fresh-sign-in rule (lib/fresh-sign-in.ts) and the page's
+      // "Sign in again" button (which provider to send the person back to).
+      const authAt = Number((t as { authAt?: unknown }).authAt);
+      session.user.authAt = Number.isFinite(authAt) && authAt > 0 ? authAt : 0;
+      session.user.signInProvider = typeof t.idp === "string" && t.idp.startsWith("github:") ? "github" : typeof t.idp === "string" && t.idp.startsWith("microsoft:") ? "microsoft" : "google";
       return session;
     },
   },

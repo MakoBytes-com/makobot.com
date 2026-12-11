@@ -306,7 +306,8 @@ export default function SupportChat() {
                   className="text-[15px] px-3 py-2.5 border border-[#cfd9e5] rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3a94d6]"
                 />
               </div>
-              {!signedInEmail && <Turnstile key={ticketCheck} action="support-chat" />}
+              {/* Only an admin skips the human check (audit round 2, L11). */}
+              {!session?.user?.isAdmin && <Turnstile key={ticketCheck} action="support-chat" />}
               {error && (
                 <p role="alert" className="m-0 text-sm text-[#a8232b] bg-[#fef2f2] border border-[#ffcaca] rounded-lg px-3 py-2">
                   {error}

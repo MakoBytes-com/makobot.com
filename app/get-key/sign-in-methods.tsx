@@ -1,22 +1,28 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { signIn } from "next-auth/react";
+import { signIn, signOut, useSession } from "next-auth/react";
+import { authJsProviderId, useMicrosoftSignIn } from "../use-microsoft-signin";
 
 /**
  * "Sign-in methods" for a signed-in person (audit round 1e): which providers
  * are linked to their account, and Link / Unlink buttons. The server side is
  * app/api/account/sign-in-methods/route.ts; the flow is in lib/account-link.ts.
+ *
+ * Audit round 2 (M3): linking and unlinking need a sign-in from the last 10
+ * minutes. When the server says so ({reauth: true}) the page offers "Sign in
+ * again" with the same provider, and the person comes straight back here.
+ * "Sign out everywhere" ends every session of the account on every device.
  */
 
-type Provider = "google" | "github";
+type Provider = "google" | "github" | "microsoft";
 interface Method {
   provider: Provider;
   accountId: string;
   email: string | null;
 }
 
-const NAMES: Record<Provider, string> = { google: "Google", github: "GitHub" };
+const NAMES: Record<Provider, string> = { google: "Google", github: "GitHub", microsoft: "Microsoft" };
 
 // Answers from a finished link (lib/account-link.ts linkResultUrl).
 const LINK_MESSAGES: Record<string, string> = {
@@ -34,6 +40,10 @@ export default function SignInMethods() {
   const [methods, setMethods] = useState<Method[] | null>(null);
   const [message, setMessage] = useState<string>("");
   const [busy, setBusy] = useState(false);
+  const [needReauth, setNeedReauth] = useState(false);
+  const { data: session } = useSession();
+  const signInProvider: Provider = session?.user?.signInProvider ?? "google";
+  const microsoft = useMicrosoftSignIn();
 
   const load = useCallback(async () => {
     try {
@@ -54,6 +64,35 @@ export default function SignInMethods() {
     void load();
   }, [load]);
 
+  /** True when the server wants a fresh sign-in first; shows the message and the button. */
+  function askedToReauth(res: Response, data: { error?: string; reauth?: boolean }): boolean {
+    if (res.status !== 403 || data?.reauth !== true) return false;
+    setNeedReauth(true);
+    setMessage(data.error || "For safety, sign in again first.");
+    return true;
+  }
+
+  async function reauth() {
+    setBusy(true);
+    await signIn(authJsProviderId(signInProvider), { redirectTo: "/get-key#sign-in-methods" });
+  }
+
+  async function signOutEverywhere() {
+    if (!window.confirm("Sign out of MakoBot on every browser and device, this one included?")) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const res = await fetch("/api/account/sign-out-everywhere", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || "That didn't work. Try again.");
+      setMessage("Signed out everywhere. Taking you back to the sign-in page…");
+      await signOut({ redirectTo: "/get-key" });
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "That didn't work. Try again.");
+      setBusy(false);
+    }
+  }
+
   async function link(provider: Provider) {
     setBusy(true);
     setMessage("");
@@ -64,9 +103,13 @@ export default function SignInMethods() {
         body: JSON.stringify({ provider }),
       });
       const data = await res.json().catch(() => ({}));
+      if (askedToReauth(res, data)) {
+        setBusy(false);
+        return;
+      }
       if (!res.ok) throw new Error(data?.error || "Linking didn't start. Try again.");
       // The provider's own sign-in; it comes back to this page with ?link=…
-      await signIn(provider, { redirectTo: "/get-key" });
+      await signIn(authJsProviderId(provider), { redirectTo: "/get-key" });
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "Linking didn't start. Try again.");
       setBusy(false);
@@ -84,6 +127,7 @@ export default function SignInMethods() {
         body: JSON.stringify({ provider: m.provider, accountId: m.accountId }),
       });
       const data = await res.json().catch(() => ({}));
+      if (askedToReauth(res, data)) return;
       if (!res.ok) throw new Error(data?.error || "Unlinking didn't work. Try again.");
       // Unlinking ends every session of the account, this one included
       // (lib/session-check.ts), so the page reloads to the sign-in buttons.
@@ -137,6 +181,11 @@ export default function SignInMethods() {
         <button type="button" onClick={() => link("github")} disabled={busy} className={BUTTON}>
           Link GitHub
         </button>
+        {microsoft && (
+          <button type="button" onClick={() => link("microsoft")} disabled={busy} className={BUTTON}>
+            Link Microsoft
+          </button>
+        )}
       </div>
       {onlyOne && methods !== null && methods.length > 0 && (
         <p className="mt-3 text-xs text-[#5f6f86]">Link a second method before you can unlink this one.</p>
@@ -145,6 +194,18 @@ export default function SignInMethods() {
       <p role="status" aria-live="polite" className="mt-4 text-sm text-[#3d5273] min-h-[1.25rem]">
         {message}
       </p>
+      {needReauth && (
+        <button type="button" onClick={reauth} disabled={busy} className={`${BUTTON} mt-2`}>
+          Sign in again with {NAMES[signInProvider]}
+        </button>
+      )}
+
+      <div className="mt-6 pt-4 border-t border-[#e3e8ef]">
+        <button type="button" onClick={signOutEverywhere} disabled={busy} className={BUTTON}>
+          Sign out everywhere
+        </button>
+        <p className="mt-2 text-xs text-[#5f6f86]">Signs this account out on every browser and device, this one included.</p>
+      </div>
     </section>
   );
 }

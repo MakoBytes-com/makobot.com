@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { ensureAppVersionsTable, registerAppVersion } from "@/lib/db";
+import { refuseUnlessSameOriginJson } from "@/lib/request-guard";
 
 // One-shot backfill of Builds 88-103 into the kill-switch registry.
 // Idempotent: re-run safely. A version already in the registry keeps the
@@ -27,7 +28,10 @@ const BUILDS = [
   { build: 103, status: "ok"         as const },
 ];
 
-export async function POST() {
+export async function POST(req: Request) {
+  // Same-origin JSON only (audit round 2, L2; lib/request-guard.ts).
+  const refused = refuseUnlessSameOriginJson(req, { body: false });
+  if (refused) return refused;
   const session = await auth();
   if (!session?.user?.isAdmin) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 

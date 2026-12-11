@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { listUploadedBuilds } from "@/lib/r2";
 import { refreshShownBuild } from "@/lib/build";
+import { badJsonBody, readJsonObject, refuseUnlessSameOriginJson } from "@/lib/request-guard";
 import {
   approveBuild,
   createInvite,
@@ -52,9 +53,13 @@ export async function GET() {
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
 export async function POST(req: NextRequest) {
+  // Same-origin JSON only (audit round 2, L2; lib/request-guard.ts).
+  const refused = refuseUnlessSameOriginJson(req);
+  if (refused) return refused;
   const who = await admin();
   if (!who) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  const body = await req.json().catch(() => ({}));
+  const body = await readJsonObject(req);
+  if (!body) return badJsonBody();
   const id = Number(body.id);
   try {
     switch (body.action) {

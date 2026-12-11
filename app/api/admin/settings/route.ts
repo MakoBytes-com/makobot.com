@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { getSetting, setSetting } from "@/lib/db";
+import { badJsonBody, readJsonObject, refuseUnlessSameOriginJson } from "@/lib/request-guard";
 
 // Runtime switches an admin can flip without a redeploy. Deliberately a short
 // allowlist — this endpoint must never become a way to write arbitrary keys.
@@ -19,12 +20,16 @@ export async function GET() {
 }
 
 export async function PATCH(req: NextRequest) {
+  // Same-origin JSON only (audit round 2, L2; lib/request-guard.ts).
+  const refused = refuseUnlessSameOriginJson(req);
+  if (refused) return refused;
   const session = await auth();
   if (!session?.user?.isAdmin) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const body = await req.json();
+  const body = await readJsonObject(req);
+  if (!body) return badJsonBody();
   // The signed-in account's users.id, bound at sign-in (lib/auth.ts).
   const meId = Number(session.user.id) > 0 ? Number(session.user.id) : null;
 

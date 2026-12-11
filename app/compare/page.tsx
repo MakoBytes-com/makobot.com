@@ -151,10 +151,10 @@ export default function ComparePage() {
                 </thead>
                 <tbody>
                   <Row feature="Runs on your own PC, memory stored as files on your disk" cells={[true, false, false, "xAI's cloud", "on your server", "partly"]} />
-                  <Row feature="Watches your inbox across Outlook, Gmail, iCloud and Yahoo" cells={[true, false, "Outlook only", "Gmail, Outlook", "with setup", false]} />
+                  <Row feature="Watches your inbox across Outlook, Gmail, iCloud and Yahoo" cells={[true, "Gmail, via connected apps", "Outlook only", "Gmail, Outlook", "with setup", false]} />
                   <Row feature="Tells forged mail from genuine mail using the sender's own authentication records" cells={[true, false, false, "not stated", false, false]} />
                   <Row feature="Every send, reply, forward and delete waits for your approval, and no setting can turn that off" cells={[true, "n/a", "n/a", "configurable", "configurable", "n/a"]} />
-                  <Row feature="Calendar and to-do list inside the app" cells={[true, false, true, "via connectors", "with setup", false]} />
+                  <Row feature="Calendar and to-do list inside the app" cells={[true, "Google Calendar, via connected apps", true, "via connectors", "with setup", false]} />
                   <Row feature="Voice that never leaves the machine (local speech recognition)" cells={[true, false, false, "not stated", "with setup", false]} />
                   <Row feature="Captures your ChatGPT, Claude.ai and Gemini web chats into one memory" cells={[true, false, false, false, false, false]} />
                   <Row feature="Briefs Claude Code automatically in every project" cells={[true, false, false, false, false, "with setup"]} />
@@ -170,7 +170,8 @@ export default function ComparePage() {
           </div>
 
           <p className="text-xs text-[#666666] mt-4 text-center">
-            Based on each product&apos;s public documentation, September 2026. Grok Bot: xAI&apos;s own pages, December 2026.
+            Based on each product&apos;s public documentation, September 2026. Grok Bot: xAI&apos;s own pages, December 2026. ChatGPT and Gemini
+            mail and calendar: OpenAI&apos;s and Google&apos;s help pages on connected apps, December 2026.
           </p>
         </div>
       </section>
@@ -186,7 +187,7 @@ export default function ComparePage() {
           <FeatureCard
             icon="globe"
             title="ChatGPT and Gemini desktop apps"
-            description="The best models in a polished window, on every platform. If you want a chat window and nothing more, they are hard to beat. They do not read your mail, keep your calendar, or remember what you told a different tool."
+            description="Top-tier options sit in a clean interface and operate on every platform. For users who just want a simple chat window, they are tough to rival. Both tools link up with Gmail and Google Calendar via their connected apps, allowing them to check contents in your mail and work with your calendar. However, neither one carries over what you told a different tool."
           />
           <FeatureCard
             icon="building"

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { ensureUpdateEventsTable, getAllKeys, updateKeyStatus, updateKeyTier } from "@/lib/db";
+import { badJsonBody, readJsonObject, refuseUnlessSameOriginJson } from "@/lib/request-guard";
 
 export async function GET(req: NextRequest) {
   const session = await auth();
@@ -20,12 +21,16 @@ export async function GET(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  // Same-origin JSON only (audit round 2, L2; lib/request-guard.ts).
+  const refused = refuseUnlessSameOriginJson(req);
+  if (refused) return refused;
   const session = await auth();
   if (!session?.user?.isAdmin) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const body = await req.json().catch(() => ({}));
+  const body = await readJsonObject(req);
+  if (!body) return badJsonBody();
   const id = Number(body?.keyId);
   const status = body?.status;
   const tier = body?.tier;

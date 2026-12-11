@@ -3,14 +3,20 @@ import { auth } from "@/lib/auth";
 import { createLinkIntent, listSignInMethods, unlinkIdentity, type SignInProvider } from "@/lib/db";
 import { isSameOrigin, LINK_COOKIE_MAX_AGE, LINK_COOKIE_PATH, LINK_COOKIE_PLAIN, LINK_COOKIE_SECURE } from "@/lib/account-link";
 import { rateLimit } from "@/lib/ratelimit";
+import { isFreshSignIn, REAUTH_BODY } from "@/lib/fresh-sign-in";
+import { scheduleNotice } from "@/lib/account-notice";
+import { microsoftSignInConfigured } from "@/lib/microsoft-signin";
 
 /**
  * "Sign-in methods" on /get-key (audit round 1e). Signed in only.
  *   GET    → the providers linked to this account
  *   POST   {provider}             → start linking one (sets the one-time link cookie)
  *   DELETE {provider, accountId}  → unlink one, only while another remains
- * POST and DELETE must come from this site (Origin / Sec-Fetch-Site) and be JSON.
- * See lib/account-link.ts for the whole flow.
+ * POST and DELETE must come from this site (Origin / Sec-Fetch-Site) and be
+ * JSON, and need a sign-in from the last 10 minutes (audit round 2, M3:
+ * answered 403 {reauth: true}, and the page offers "Sign in again"). Both
+ * email the account (lib/account-notice.ts). See lib/account-link.ts for the
+ * whole flow.
  */
 
 export const dynamic = "force-dynamic";
@@ -20,14 +26,18 @@ function json(body: unknown, status = 200) {
   return NextResponse.json(body, { status, headers: NO_STORE });
 }
 
-async function currentUserId(): Promise<number | null> {
+async function currentUser(): Promise<{ id: number; fresh: boolean } | null> {
   const session = await auth();
   const id = Number(session?.user?.id);
-  return Number.isInteger(id) && id > 0 ? id : null;
+  return Number.isInteger(id) && id > 0 ? { id, fresh: isFreshSignIn(session?.user?.authAt) } : null;
+}
+
+async function currentUserId(): Promise<number | null> {
+  return (await currentUser())?.id ?? null;
 }
 
 function isProvider(v: unknown): v is SignInProvider {
-  return v === "google" || v === "github";
+  return v === "google" || v === "github" || v === "microsoft";
 }
 
 async function readJson(req: NextRequest): Promise<Record<string, unknown> | null> {
@@ -56,10 +66,13 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   if (!isSameOrigin(req)) return json({ error: "Forbidden" }, 403);
-  const userId = await currentUserId();
-  if (!userId) return json({ error: "Sign in first." }, 401);
+  const me = await currentUser();
+  if (!me) return json({ error: "Sign in first." }, 401);
+  if (!me.fresh) return json(REAUTH_BODY, 403);
+  const userId = me.id;
   const body = await readJson(req);
-  if (!body || !isProvider(body.provider)) return json({ error: "Choose Google or GitHub." }, 400);
+  if (!body || !isProvider(body.provider)) return json({ error: "Choose Google, GitHub or Microsoft." }, 400);
+  if (body.provider === "microsoft" && !microsoftSignInConfigured()) return json({ error: "Microsoft sign-in isn't available on this site right now." }, 400);
   if (!rateLimit(`link-start:${userId}`, 10, 10 * 60_000).ok) return json({ error: "Too many tries. Wait a few minutes." }, 429);
 
   let token: string;
@@ -85,8 +98,10 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   if (!isSameOrigin(req)) return json({ error: "Forbidden" }, 403);
-  const userId = await currentUserId();
-  if (!userId) return json({ error: "Sign in first." }, 401);
+  const me = await currentUser();
+  if (!me) return json({ error: "Sign in first." }, 401);
+  if (!me.fresh) return json(REAUTH_BODY, 403);
+  const userId = me.id;
   const body = await readJson(req);
   if (!body || !isProvider(body.provider) || typeof body.accountId !== "string" || !/^[0-9A-Za-z_-]{1,255}$/.test(body.accountId)) {
     return json({ error: "Unknown sign-in method." }, 400);
@@ -95,6 +110,7 @@ export async function DELETE(req: NextRequest) {
     const r = await unlinkIdentity(userId, body.provider, body.accountId);
     if (r === "last") return json({ error: "You need at least one way to sign in. Link another method first." }, 409);
     if (r === "not-found") return json({ error: "That sign-in method isn't linked to your account." }, 404);
+    scheduleNotice(userId, { kind: "unlinked", provider: body.provider });
     return json({ ok: true });
   } catch (err) {
     console.error("[account] unlink failed:", err);

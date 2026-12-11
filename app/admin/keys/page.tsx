@@ -37,10 +37,23 @@ export default function AdminKeysPage() {
   const [downloadsLoading, setDownloadsLoading] = useState<Record<number, boolean>>({});
   const [error, setError] = useState("");
 
+  // A failed load is said as such, never shown as "No keys issued yet" (ChatGPT round 2, L5).
+  const [loadError, setLoadError] = useState("");
+
   useEffect(() => {
-    fetch("/api/admin/keys")
-      .then((r) => r.json())
-      .then((data) => setKeys(data.keys || []))
+    fetch("/api/admin/keys", { cache: "no-store" })
+      .then(async (r) => {
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok || !Array.isArray(data.keys)) {
+          throw new Error(
+            r.status === 401 || r.status === 403
+              ? "Could not load keys: you are signed out or no longer an admin. Reload the page and sign in again."
+              : data.error || `Could not load keys (HTTP ${r.status}).`,
+          );
+        }
+        setKeys(data.keys);
+      })
+      .catch((e: unknown) => setLoadError(e instanceof Error ? e.message : "Could not load keys."))
       .finally(() => setLoading(false));
   }, []);
 
@@ -74,9 +87,16 @@ export default function AdminKeysPage() {
     if (!downloadsByKey[keyId]) {
       setDownloadsLoading((prev) => ({ ...prev, [keyId]: true }));
       try {
-        const res = await fetch(`/api/admin/keys/${keyId}/downloads`);
-        const data = await res.json();
-        setDownloadsByKey((prev) => ({ ...prev, [keyId]: data.downloads || [] }));
+        const res = await fetch(`/api/admin/keys/${keyId}/downloads`, { cache: "no-store" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !Array.isArray(data.downloads)) {
+          setError(data.error || `Could not load that key's downloads (HTTP ${res.status}).`);
+          return;
+        }
+        setDownloadsByKey((prev) => ({ ...prev, [keyId]: data.downloads }));
+      } catch (e) {
+        // A network failure (the fetch itself rejected): say so (ChatGPT round 2b).
+        setError(`Could not load that key's downloads: ${e instanceof Error ? e.message : "the network request failed"}.`);
       } finally {
         setDownloadsLoading((prev) => ({ ...prev, [keyId]: false }));
       }
@@ -155,6 +175,10 @@ export default function AdminKeysPage() {
 
       {loading ? (
         <p className="text-[#5e5e5e]">Loading keys...</p>
+      ) : loadError ? (
+        <p role="alert" className="rounded-lg border border-[#ffcaca] bg-[#fef2f2] px-4 py-3 text-sm text-[#a8232b]">
+          {loadError}
+        </p>
       ) : (
         <div className="bg-[#f8f9fb] rounded-xl border border-[#dbdbdb] overflow-hidden">
           <div className="overflow-x-auto">

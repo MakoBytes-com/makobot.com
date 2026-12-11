@@ -1,10 +1,12 @@
 import { consumeLinkIntent, linkIdentityToUser, LINK_INTENT_TOKEN_RX, type SignInProvider } from "./db";
+import { scheduleNotice } from "./account-notice";
 
 /**
  * Linking another sign-in method on purpose (audit round 1e). The flow:
  *
  *   1. /get-key "Sign-in methods" → POST /api/account/sign-in-methods
- *      {provider}. Same-origin only, signed in only. Makes a one-time,
+ *      {provider}. Same-origin only, signed in only, and only with a sign-in
+ *      from the last 10 minutes (audit round 2, M3; lib/fresh-sign-in.ts). Makes a one-time,
  *      10-minute intent for THIS account (lib/db.ts createLinkIntent) and puts
  *      its token in an HttpOnly, SameSite=Lax cookie sent only to
  *      /api/auth/callback.
@@ -73,7 +75,6 @@ export async function completeLink(a: {
   accountId: string;
   email: string | null;
   emailTrusted: boolean;
-  ownerEmails: string[];
 }): Promise<LinkResult | null> {
   if (!(a.sessionUserId > 0)) return null;
   const key = `${a.provider}:${a.accountId}`;
@@ -82,13 +83,15 @@ export async function completeLink(a: {
       console.error(`[auth] LINK REFUSED: no live link request from user ${a.sessionUserId} for ${a.provider} (expired, used, or made for another account).`);
       return "expired";
     }
-    const outcome = await linkIdentityToUser({ userId: a.sessionUserId, provider: a.provider, accountId: a.accountId, email: a.email, emailTrusted: a.emailTrusted, ownerEmails: a.ownerEmails });
+    const outcome = await linkIdentityToUser({ userId: a.sessionUserId, provider: a.provider, accountId: a.accountId, email: a.email, emailTrusted: a.emailTrusted });
     if (outcome === "taken") {
       console.error(`[auth] LINK REFUSED: ${key} already belongs to another account; not moved to user ${a.sessionUserId}.`);
       return "taken";
     }
     if (outcome === "no-account") return "failed";
     console.log(`[auth] LINK ${outcome === "linked" ? "ADDED" : "ALREADY PRESENT"}: ${key} on user ${a.sessionUserId}.`);
+    // The account's own email (and ALERT_EMAIL for an admin) hears about it (audit round 2, M3).
+    if (outcome === "linked") scheduleNotice(a.sessionUserId, { kind: "linked", provider: a.provider });
     return outcome;
   } catch (err) {
     console.error(`[auth] LINK FAILED for user ${a.sessionUserId} (${key}):`, err);

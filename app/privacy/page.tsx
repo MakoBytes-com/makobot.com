@@ -16,7 +16,7 @@ function H({ children }: { children: React.ReactNode }) {
 
 export default function PrivacyPage() {
   return (
-    <div className="min-h-screen px-6 py-20">
+    <main id="main" className="min-h-screen px-6 py-20">
       <div className="max-w-3xl mx-auto">
         <div className="mb-12">
           <Logo size={48} />
@@ -84,7 +84,8 @@ export default function PrivacyPage() {
                 invitation key, a few seconds after it starts, and then every 15 minutes while it runs. Each check-in sends your invitation key, an
                 installation ID (a random value the copy creates for itself; it says nothing about your computer), the version&apos;s build number, and a
                 one-time random value that stops an old answer being replayed. Like any web request it also reveals your IP address, which we use only
-                to limit how often one address can call and do not store with the check-in. Our answer is digitally signed and tells the copy whether
+                to limit how often one address can call and do not store with the check-in (our host&apos;s request logs keep it for a short time,
+                as described under &ldquo;What the website collects&rdquo;). Our answer is digitally signed and tells the copy whether
                 the invitation is active and whether a required update is waiting. What we keep is described under &ldquo;Invitations and check-ins&rdquo;
                 below.
               </li>
@@ -230,17 +231,23 @@ export default function PrivacyPage() {
           <section>
             <H>What the website collects</H>
             <p>
-              Anyone can sign in at makobot.com with Google or GitHub, and doing so creates a website account. For it we keep the ID that Google or
-              GitHub uses for your account there (it does not change, and it is how we recognise you), the email address the provider gives us and
-              whether the provider proved that address is yours, your name, the link to your profile picture and, for GitHub, your username. If the
+              Anyone can sign in at makobot.com with Google or GitHub, and doing so creates a website account. Mako Logics staff can also sign in
+              with their Mako Logics Microsoft work account; that option accepts only accounts in the Mako Logics organization, and a Microsoft
+              address counts as proven only for a member of that organization (not a guest) on a Mako Logics domain. For the account we keep the
+              ID that Google, GitHub or Microsoft uses for your account there (it does not change, and it is how we recognise you), the email
+              address the provider gives us and whether the provider proved that address is yours, your name, the link to your profile picture
+              (Google and GitHub only; we take no picture from Microsoft) and, for GitHub, your username. If the
               provider could not prove the address, we keep it only with that sign-in method and do not use it as your account&apos;s email. If you
               link a second sign-in method under &ldquo;Sign-in methods&rdquo;, we keep that provider&apos;s ID for your account, the email address it gives us and whether it proved that address, with when
               it was linked and last used (not its name, picture or username);
               pressing Link also stores a one-time request that expires after 10 minutes. While you are signed in, a cookie holds, in encrypted form,
-              your account number, your name and profile picture link, the method you signed in with, the email shown on the page, whether you are
-              an administrator, and a counter that we
-              change to sign out every session of an account when one of its sign-in methods is unlinked or its administrator rights change. Our
-              server logs note refused sign-ins and changes to sign-in methods by account number and the provider&apos;s ID.
+              your account number, your name and profile picture link, the method you signed in with, when you signed in, the email shown on the page,
+              whether you are an administrator, and a counter that we change to sign out every session of an account when one of its sign-in methods
+              is unlinked, its administrator rights change, or you press &ldquo;Sign out everywhere&rdquo;. Linking or unlinking a sign-in method
+              needs a sign-in from the last 10 minutes. When a sign-in method is linked or unlinked, administrator rights change, or the account is
+              signed out everywhere, we email the account&apos;s address to say so. Our server logs note refused sign-ins and changes to sign-in
+              methods by account number and the provider&apos;s ID. When an email from the site cannot be delivered, the log records only the part of
+              the address after the @, never the whole address.
               Before MakoBot became invitation-only, people signed in to get a free license key; we keep that key with their account until they ask
               us to delete it. We recorded each download with the time, IP address and browser it came from. When an older
               copy checks a license key we record the time, the build number, a shortened form of the key and the IP address. When an older copy
@@ -248,11 +255,16 @@ export default function PrivacyPage() {
               browser string and a one-way fingerprint of its license key (never the key itself).
             </p>
             <p className="mt-3">
+              The site is hosted by Vercel. Like any web host, Vercel records each request to the site (your IP address, the address of the page or
+              file requested, your browser string and the time) in request logs that we can see. We use them only to run and secure the site; they are
+              kept for a limited time set by Vercel and are not copied into our database.
+            </p>
+            <p className="mt-3">
               We count page views with our own code, not a third-party analytics service: for each page view we store the page, the referring page, your
               browser string and your IP address in our own database. The site sets no analytics or advertising cookies. The sign-in system sets two
               small cookies on every visit, one that protects sign-in forms against forged requests and one that remembers which page to return to
               after signing in. Signing in briefly uses cookies that protect the sign-in itself and then one that keeps you signed in (described
-              above), and pressing Link Google or Link GitHub sets one for 10 minutes that only the sign-in step reads. We do not track you across other sites, so we do not respond to Do
+              above), and pressing Link Google, Link GitHub or Link Microsoft sets one for 10 minutes that only the sign-in step reads. We do not track you across other sites, so we do not respond to Do
               Not Track signals differently. We do not use advertising trackers and we do not sell or share any of this.
             </p>
             <p className="mt-3">
@@ -270,7 +282,8 @@ export default function PrivacyPage() {
               write to support. They come from you, from us when we invite you, from your sign-in provider, from your browser and from the app&apos;s
               check-ins, and we use them only to run invitations and keys, run and secure the site, and answer you. Account and invitation details are
               kept while the account or invitation exists; download, page-view, key-check and update records are kept for site statistics until you
-              ask us to delete yours; support tickets are kept for up to two years.
+              ask us to delete yours; a resolved support ticket is deleted two years after it was opened (one still unresolved then, as soon as it
+              is resolved).
             </p>
           </section>
 
@@ -282,11 +295,13 @@ export default function PrivacyPage() {
               not asked again. Each question you type, with the last few messages of that chat, is sent to Anthropic, the company that makes the Claude
               model behind it, to produce the answer. Under its commercial terms Anthropic does not train its models on it, and we do not store it. We
               count how many questions the chat answers each day, and nothing more about them. Nothing from the chat is kept until you choose &ldquo;Talk to a
-              person&rdquo;. Then your email address, your message
-              and the chat so far are saved as a support ticket in our database, emailed to us, and answered by a person from support@makobot.com.
-              Messages sent through the contact page or by email become tickets the same way. We keep the first three parts of your IP address with a
-              ticket to tell one visitor from many; never the whole address. Tickets are kept for up to two years so we can follow up on a repeat problem,
-              then deleted. Write to support@makobot.com if you want one deleted sooner. The forms use Cloudflare Turnstile to tell people from bots,
+              person&rdquo;. Then your email address, your name (if you give it, or the one on your account if you are signed in), your
+              message, the page you wrote from and the chat so far are saved as a support ticket in our database, emailed to us, and answered by a
+              person from support@makobot.com. Messages sent through the contact page become tickets the same way. Email you send straight to
+              support@makobot.com is not a ticket in this database: it stays in our support mailbox, and we delete it if you ask. We keep the first
+              three parts of your IP address with a ticket to tell one visitor from many; never the whole address. A ticket is kept so we can follow
+              up on a repeat problem: once it is answered or closed, it is deleted two years after it was opened. A ticket still unresolved at two
+              years, including one with a reply to you that has not been delivered yet, is kept only until we resolve it, then deleted. Write to support@makobot.com if you want one deleted sooner. The forms use Cloudflare Turnstile to tell people from bots,
               under Cloudflare&apos;s privacy policy.
             </p>
           </section>
@@ -358,6 +373,6 @@ export default function PrivacyPage() {
           </Link>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

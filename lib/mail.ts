@@ -11,6 +11,8 @@
  * SERVER ONLY.
  */
 
+import { isStrictEmail, maskEmail } from "./email-address";
+
 export interface MailResult {
   ok: boolean;
   error?: string;
@@ -44,6 +46,18 @@ export async function sendMail(input: { to: string; subject: string; text: strin
     return { ok: false, error: "Email is not configured on this deployment." };
   }
 
+  // Never put an unchecked address in a header (audit round 2, M2): a bad
+  // reply_to falls back to the support address rather than reaching the gate.
+  let replyTo = input.replyTo ?? SUPPORT_ADDRESS;
+  if (!isStrictEmail(replyTo)) {
+    console.error("[mail] reply-to address refused, using the support address instead:", maskEmail(replyTo));
+    replyTo = SUPPORT_ADDRESS;
+  }
+  if (!isStrictEmail(input.to)) {
+    console.error("[mail] recipient address refused; mail NOT sent:", maskEmail(input.to));
+    return { ok: false, error: "That is not an address we can send to." };
+  }
+
   try {
     // Through the Mako mail gate (MakoBytes-com/mail-gate): CLOUDFLARE_EMAIL_TOKEN holds this site's gate password, and the gate lets it send only as its own domain.
     const res = await fetch(`https://mako-mail-gate.makologics.workers.dev/client/v4/accounts/${account}/email/sending/send`, {
@@ -52,7 +66,7 @@ export async function sendMail(input: { to: string; subject: string; text: strin
       body: JSON.stringify({
         from,
         to: input.to,
-        reply_to: input.replyTo ?? SUPPORT_ADDRESS,
+        reply_to: replyTo,
         subject: input.subject,
         text: input.text,
         html: input.html,
@@ -63,7 +77,7 @@ export async function sendMail(input: { to: string; subject: string; text: strin
 
     const json = (await res.json().catch(() => ({}))) as SendResponse;
     if (!res.ok || !json.success) {
-      const why = json.errors?.map((e) => e.message).filter(Boolean).join("; ") || `HTTP ${res.status}`;
+      const why = (json.errors?.map((e) => e.message).filter(Boolean).join("; ") || `HTTP ${res.status}`).replace(/[^\s<>"',;()]+@[^\s<>"',;()]+/g, (m) => maskEmail(m));
       console.error("[mail] Cloudflare rejected the message:", why);
       return { ok: false, error: why };
     }
@@ -77,11 +91,14 @@ export async function sendMail(input: { to: string; subject: string; text: strin
     const suppressed = norm(json.result?.suppressed_recipients);
     if (bounced.includes(to) || suppressed.includes(to)) {
       const why = bounced.includes(to) ? "That address bounced permanently." : "That address is on the suppression list.";
-      console.error("[mail] not deliverable:", input.to, why);
+      // Logs carry the domain only, never the person's address (audit round 2, L6).
+      console.error("[mail] not deliverable:", maskEmail(input.to), why);
       return { ok: false, error: why };
     }
     if (!norm(json.result?.delivered).includes(to) && !norm(json.result?.queued).includes(to)) {
-      console.error("[mail] Cloudflare did not report the recipient as delivered or queued:", input.to, JSON.stringify(json.result ?? null));
+      const r = json.result;
+      console.error("[mail] Cloudflare did not report the recipient as delivered or queued:", maskEmail(input.to),
+        `(delivered ${r?.delivered?.length ?? 0}, queued ${r?.queued?.length ?? 0}, bounced ${r?.permanent_bounces?.length ?? 0}, suppressed ${r?.suppressed_recipients?.length ?? 0})`);
       return { ok: false, error: "Cloudflare did not confirm delivery to that address." };
     }
 
