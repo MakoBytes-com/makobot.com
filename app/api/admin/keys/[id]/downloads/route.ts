@@ -12,8 +12,8 @@ export async function GET(
   }
 
   const { id } = await params;
-  const keyId = parseInt(id);
-  if (!Number.isFinite(keyId)) {
+  const keyId = /^\d{1,9}$/.test(id) ? Number(id) : NaN;
+  if (!Number.isInteger(keyId) || keyId <= 0) {
     return NextResponse.json({ error: "Invalid key id" }, { status: 400 });
   }
 

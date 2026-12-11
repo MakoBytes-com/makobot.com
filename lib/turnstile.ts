@@ -30,7 +30,25 @@ export function isTurnstileConfigured(): boolean {
   return Boolean(process.env.TURNSTILE_SECRET_KEY);
 }
 
-export async function verifyTurnstile(token: string | null | undefined, remoteIp?: string | null): Promise<TurnstileResult> {
+/**
+ * Where a token may come from (audit round 3, Claude L4). In production a
+ * token counts only if it was solved on our own hostname and by the widget
+ * meant for this form (its `action`, set in app/turnstile.tsx), so a token
+ * solved on another form, or on another site using the same key, is refused.
+ * TURNSTILE_HOSTNAMES (comma-separated) overrides the hostnames. Not applied
+ * outside production: local and test keys answer with other hostnames.
+ */
+const DEFAULT_HOSTNAMES = ["makobot.com", "www.makobot.com"];
+function allowedHostnames(): string[] {
+  const raw = (process.env.TURNSTILE_HOSTNAMES || "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean);
+  return raw.length ? raw : DEFAULT_HOSTNAMES;
+}
+
+export async function verifyTurnstile(
+  token: string | null | undefined,
+  remoteIp?: string | null,
+  expect?: { actions: string[] },
+): Promise<TurnstileResult> {
   const secret = process.env.TURNSTILE_SECRET_KEY;
 
   if (!secret) {
@@ -50,8 +68,20 @@ export async function verifyTurnstile(token: string | null | undefined, remoteIp
       cache: "no-store",
       signal: AbortSignal.timeout(10_000),
     });
-    const json = (await res.json()) as { success?: unknown; "error-codes"?: string[] };
+    const json = (await res.json()) as { success?: unknown; "error-codes"?: string[]; action?: unknown; hostname?: unknown };
     const success = res.ok && json?.success === true;
+    if (success && process.env.VERCEL_ENV === "production") {
+      const host = typeof json.hostname === "string" ? json.hostname.toLowerCase() : "";
+      if (!allowedHostnames().includes(host)) {
+        console.error("[turnstile] refused a token solved on another hostname:", host.slice(0, 80) || "(none)");
+        return { ok: false, verified: false, unconfigured: false, errors: ["hostname-mismatch"] };
+      }
+      const action = typeof json.action === "string" ? json.action : "";
+      if (expect && !expect.actions.includes(action)) {
+        console.error("[turnstile] refused a token solved for another form:", action.slice(0, 40) || "(none)");
+        return { ok: false, verified: false, unconfigured: false, errors: ["action-mismatch"] };
+      }
+    }
     return { ok: success, verified: success, unconfigured: false, errors: json?.["error-codes"] };
   } catch {
     // A Cloudflare outage must not take the form down with it, but it also

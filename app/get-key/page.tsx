@@ -39,8 +39,12 @@ export default function GetKeyPage() {
   }
 
   return (
-    <main id="main" className="min-h-screen flex flex-col items-center justify-center px-6 py-20">
-      <div className="absolute top-1/3 left-1/2 -translate-x-1/2 w-[500px] h-[500px] rounded-full bg-[#0061aa] opacity-[0.05] blur-[120px] pointer-events-none" />
+    <main id="main" className="relative overflow-x-clip min-h-screen flex flex-col items-center justify-center px-6 py-20">
+      {/* Decoration: never wider than the screen, and clipped by <main>, so a 320px phone gets no sideways scroll (audit round 3). */}
+      <div
+        aria-hidden="true"
+        className="absolute top-1/3 left-1/2 -translate-x-1/2 w-[min(500px,100%)] aspect-square rounded-full bg-[#0061aa] opacity-[0.05] blur-[120px] pointer-events-none"
+      />
 
       <Logo size={80} />
       <h1 className="text-3xl sm:text-4xl font-bold mt-8 mb-3 text-center">{OFFLINE_HEADING}</h1>
@@ -56,7 +60,10 @@ export default function GetKeyPage() {
             ? `That ${refusedProvider} account isn't linked to your MakoBot account. Sign in the way you did before, then come back to this page and choose Link ${refusedProvider} under Sign-in methods. Or email support@makobot.com and we'll help.`
             : signInError === "try-again"
               ? "We couldn't check that sign-in just now. Wait a minute and try again, or email support@makobot.com."
-              : "That sign-in didn't go through. Try again, or email support@makobot.com."}
+              : signInError === "Configuration"
+                ? // Auth.js's own error page now comes here too (lib/auth.ts pages.error, audit round 3): a server-side sign-in problem.
+                  "Sign-in isn't working on our side right now. Wait a few minutes and try again, or email support@makobot.com."
+                : "That sign-in didn't go through. Try again, or email support@makobot.com."}
         </p>
       )}
 

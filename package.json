@@ -4,6 +4,12 @@
   "private": true,
   "scripts": {
     "test:signing": "node --conditions=react-server --test tests/app-status-signing.test.mts",
+    "test:mail": "node --test tests/mail-allowlist.test.mts",
+    "test:3n": "node --conditions=react-server --test tests/round-3n.test.mts",
+    "test:3o": "node --conditions=react-server --test tests/round-3o.test.mts",
+    "test:3p": "node --conditions=react-server --test tests/round-3p.test.mts",
+    "test:3q": "node --conditions=react-server --test tests/round-3q.test.mts",
+    "test": "node --conditions=react-server --test tests/app-status-signing.test.mts tests/mail-allowlist.test.mts tests/round-3n.test.mts tests/round-3o.test.mts tests/round-3p.test.mts tests/round-3q.test.mts",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",

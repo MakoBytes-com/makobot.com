@@ -1,6 +1,19 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
-import { getDb, getSettings, setSetting, ensureSettingsTable } from "./db";
+import { getDb, getSettings, ensureSettingsTable, ensureNotificationOutboxTable, insertNoticeTx, type NoticeInput } from "./db";
+import { ensureSchema } from "./schema-ensure";
+
+type Tx = ReturnType<typeof getDb>;
+/** Run `write` and, when given, queue the admin's notice in the SAME transaction (audit round 3j): both saved, or neither. */
+async function withNotice<T>(notice: NoticeInput | undefined, write: (tx: Tx) => Promise<T>, noticeIf: (r: T) => boolean = () => true): Promise<T> {
+  if (notice) await ensureNotificationOutboxTable();
+  return getDb().begin(async (raw) => {
+    const tx = raw as unknown as Tx;
+    const r = await write(tx);
+    if (notice && noticeIf(r)) await insertNoticeTx(tx, notice);
+    return r;
+  }) as Promise<T>;
+}
 
 /* MakoBot by invitation (2026-12-09).
  *
@@ -51,8 +64,13 @@ export function looksLikeKey(raw: string): boolean {
 let ready = false;
 export async function ensureInviteTables() {
   if (ready) return;
-  const sql = getDb();
-  await sql`
+  // Audit round 3n: the catalog first, and only what is missing is created or
+  // taken away, on a connection of its own with capped lock waits
+  // (lib/schema-ensure.ts). With the tables in place this runs no DDL.
+  const TABLES = ["invites", "invite_installs", "invite_builds"];
+  await ensureSchema(getDb(), "invites", { relations: TABLES, serverOnly: TABLES }, (gaps) => {
+    const steps: { what: string; run: (tx: ReturnType<typeof getDb>) => Promise<unknown> }[] = [];
+    if (gaps.has("relation:invites")) steps.push({ what: "relation:invites", run: (tx) => tx`
     CREATE TABLE IF NOT EXISTS invites (
       id SERIAL PRIMARY KEY,
       name TEXT NOT NULL,
@@ -71,8 +89,8 @@ export async function ensureInviteTables() {
       last_seen_at TIMESTAMPTZ,
       last_build INTEGER
     )
-  `;
-  await sql`
+  ` });
+    if (gaps.has("relation:invite_installs")) steps.push({ what: "relation:invite_installs", run: (tx) => tx`
     CREATE TABLE IF NOT EXISTS invite_installs (
       id SERIAL PRIMARY KEY,
       invite_id INTEGER NOT NULL REFERENCES invites(id) ON DELETE CASCADE,
@@ -83,8 +101,8 @@ export async function ensureInviteTables() {
       checkins INTEGER NOT NULL DEFAULT 0,
       UNIQUE (invite_id, install_id)
     )
-  `;
-  await sql`
+  ` });
+    if (gaps.has("relation:invite_builds")) steps.push({ what: "relation:invite_builds", run: (tx) => tx`
     CREATE TABLE IF NOT EXISTS invite_builds (
       build INTEGER PRIMARY KEY,
       object_key TEXT NOT NULL,
@@ -95,16 +113,28 @@ export async function ensureInviteTables() {
       approved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       approved_by TEXT
     )
-  `;
-  // Nothing outside this server reads these tables. Supabase grants new tables to
-  // its API roles by default; take that away (harmless if the roles don't exist).
-  for (const t of ["invites", "invite_installs", "invite_builds"]) {
-    try {
-      await sql.unsafe(`REVOKE ALL ON TABLE ${t} FROM anon, authenticated`);
-    } catch {
-      /* roles absent or not ours to change: the tables are still server-only */
+  ` });
+    // Nothing outside this server reads these tables. Supabase grants new tables
+    // to its API roles by default; take that away. Checked in the catalog first:
+    // only a table of ours that the roles still have rights on (a new table here
+    // has them, so it is revoked in the same transaction it is created in).
+    const created = TABLES.filter((t) => gaps.has(`relation:${t}`));
+    const revoke = TABLES.filter((t) => gaps.has(`serverOnly:${t}`) || created.includes(t));
+    if (revoke.length) {
+      steps.push({
+        what: `server-only: ${revoke.join(", ")}`,
+        run: async (tx) => {
+          // Only when the roles exist (a database outside Supabase has none).
+          const [r] = await tx`SELECT COUNT(*)::int AS n FROM pg_roles WHERE rolname IN ('anon', 'authenticated')`;
+          if (Number(r?.n) !== 2) return;
+          if (revoke.includes("invites")) await tx`REVOKE ALL ON TABLE invites FROM anon, authenticated`;
+          if (revoke.includes("invite_installs")) await tx`REVOKE ALL ON TABLE invite_installs FROM anon, authenticated`;
+          if (revoke.includes("invite_builds")) await tx`REVOKE ALL ON TABLE invite_builds FROM anon, authenticated`;
+        },
+      });
     }
-  }
+    return steps;
+  });
   await ensureSettingsTable();
   ready = true;
 }
@@ -139,15 +169,14 @@ export async function createInvite(opts: { name: string; email: string | null; n
 }
 
 /** A fresh key and link for an existing invitation; the old ones stop working at once. */
-export async function reissueInvite(id: number) {
+export async function reissueInvite(id: number, notice?: NoticeInput) {
   await ensureInviteTables();
   const key = newInviteKey();
   const token = newLinkToken();
-  const sql = getDb();
   // One transaction: the new key and the forgotten computers land together, or
   // not at all. Otherwise a failure halfway leaves the old key dead and the new
-  // one never shown.
-  const done = await sql.begin(async (tx) => {
+  // one never shown. The admin's notice joins it (round 3j).
+  const done = await withNotice(notice, async (tx) => {
     // The same lock a check-in takes, so a check-in already under way with the
     // old key cannot re-register its computer after this clears them.
     await tx`SELECT pg_advisory_xact_lock(7151, ${id})`;
@@ -158,36 +187,55 @@ export async function reissueInvite(id: number) {
     if (!rows.length) return false;
     await tx`DELETE FROM invite_installs WHERE invite_id = ${id}`;
     return true;
-  });
+  }, (r) => r);
   return done ? { id, key, token } : null;
 }
 
-export async function setInviteStatus(id: number, status: "active" | "off", reason: string | null) {
+export async function setInviteStatus(id: number, status: "active" | "off", reason: string | null, notice?: NoticeInput): Promise<boolean> {
   await ensureInviteTables();
-  const sql = getDb();
-  await sql`UPDATE invites SET status = ${status}, off_reason = ${status === "off" ? reason : null} WHERE id = ${id}`;
+  return withNotice(
+    notice,
+    async (tx) => (await tx`UPDATE invites SET status = ${status}, off_reason = ${status === "off" ? reason : null} WHERE id = ${id} RETURNING id`).length > 0,
+    (r) => r,
+  );
 }
 
 /**
  * Erase an invitation and (ON DELETE CASCADE) every computer record under it,
  * for a person who asks us to delete what we hold. Only a switched-off one.
+ *
+ * Round 3o: switching an invitation back on (setInviteStatus) does not take
+ * the advisory lock, so the status is read with the ROW locked (FOR UPDATE:
+ * a switch-on that committed first is seen, one that comes later waits for
+ * this transaction), and the DELETE itself applies only while the row is
+ * still 'off', its row count checked. An invitation switched back on is
+ * never erased: "active", nothing deleted.
  */
-export async function deleteInvite(id: number): Promise<"ok" | "missing" | "active"> {
+export async function deleteInvite(id: number, notice?: NoticeInput): Promise<"ok" | "missing" | "active"> {
   await ensureInviteTables();
-  const sql = getDb();
-  return sql.begin(async (tx) => {
-    await tx`SELECT pg_advisory_xact_lock(7151, ${id})`;
-    const [row] = await tx`SELECT status FROM invites WHERE id = ${id}`;
-    if (!row) return "missing";
-    if (row.status === "active") return "active";
-    await tx`DELETE FROM invites WHERE id = ${id}`;
-    return "ok";
-  });
+  return withNotice(notice, (tx) => deleteInviteTx(tx, id), (r) => r === "ok");
 }
 
-export async function removeInstall(inviteId: number, installRowId: number) {
+/** deleteInvite's transaction body, inside the caller's transaction `tx` (exported for the tests). */
+export async function deleteInviteTx(tx: Tx, id: number): Promise<"ok" | "missing" | "active"> {
+  await tx`SELECT pg_advisory_xact_lock(7151, ${id})`;
+  const [row] = await tx`SELECT status FROM invites WHERE id = ${id} FOR UPDATE`;
+  if (!row) return "missing";
+  if (row.status !== "off") return "active";
+  const gone = await tx`DELETE FROM invites WHERE id = ${id} AND status = 'off' RETURNING id`;
+  if (gone.length === 1) return "ok";
+  // Not deleted (it changed after all): say what it is now; nothing was removed.
+  const [now] = await tx`SELECT status FROM invites WHERE id = ${id}`;
+  return now ? "active" : "missing";
+}
+
+export async function removeInstall(inviteId: number, installRowId: number, notice?: NoticeInput): Promise<boolean> {
   await ensureInviteTables();
-  await getDb()`DELETE FROM invite_installs WHERE invite_id = ${inviteId} AND id = ${installRowId}`;
+  return withNotice(
+    notice,
+    async (tx) => (await tx`DELETE FROM invite_installs WHERE invite_id = ${inviteId} AND id = ${installRowId} RETURNING id`).length > 0,
+    (r) => r,
+  );
 }
 
 export async function listInvites() {
@@ -294,9 +342,9 @@ export async function approveBuild(b: { build: number; objectKey: string; sha256
   `;
 }
 
-export async function withdrawBuild(build: number) {
+export async function withdrawBuild(build: number, notice?: NoticeInput): Promise<boolean> {
   await ensureInviteTables();
-  await getDb()`UPDATE invite_builds SET status = 'withdrawn' WHERE build = ${build}`;
+  return withNotice(notice, async (tx) => (await tx`UPDATE invite_builds SET status = 'withdrawn' WHERE build = ${build} RETURNING build`).length > 0, (r) => r);
 }
 
 export async function buildStatusOf(build: number): Promise<string | null> {
@@ -319,13 +367,28 @@ export async function getSwitches(): Promise<InviteSwitches> {
   };
 }
 
-export async function setAllOff(on: boolean, message: string, userId: number | null) {
-  await ensureInviteTables();
-  await setSetting("invite_all_off", on ? "1" : "0", userId);
-  await setSetting("invite_all_off_message", message.slice(0, 500), userId);
+/** One site setting, inside the caller's transaction (same statement as lib/db.ts setSetting). */
+async function setSettingTx(tx: Tx, key: string, value: string, userId: number | null) {
+  await tx`
+    INSERT INTO site_settings (key, value, updated_at, updated_by)
+    VALUES (${key}, ${value}, NOW(), ${userId ?? null})
+    ON CONFLICT (key) DO UPDATE
+      SET value = EXCLUDED.value, updated_at = NOW(), updated_by = EXCLUDED.updated_by
+  `;
 }
 
-export async function setMinBuild(build: number, userId: number | null) {
+export async function setAllOff(on: boolean, message: string, userId: number | null, notice?: NoticeInput) {
   await ensureInviteTables();
-  await setSetting("invite_min_build", String(Math.max(0, Math.floor(build))), userId);
+  await ensureSettingsTable();
+  // Both settings and the admin's notice in one transaction (audit round 3j).
+  await withNotice(notice, async (tx) => {
+    await setSettingTx(tx, "invite_all_off", on ? "1" : "0", userId);
+    await setSettingTx(tx, "invite_all_off_message", message.slice(0, 500), userId);
+  });
+}
+
+export async function setMinBuild(build: number, userId: number | null, notice?: NoticeInput) {
+  await ensureInviteTables();
+  await ensureSettingsTable();
+  await withNotice(notice, (tx) => setSettingTx(tx, "invite_min_build", String(Math.max(0, Math.floor(build))), userId));
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
-import { getKeyByUserId, createLicenseKey } from "@/lib/db";
+import { getKeyByUserId, getOrCreateLicenseKey } from "@/lib/db";
+import { refuseUnlessSameOriginJson } from "@/lib/request-guard";
 import { generateLicenseKey } from "@/lib/keys";
 import { MAKOBOT_OFFLINE, OFFLINE_MESSAGE } from "@/lib/offline";
 
@@ -13,7 +14,10 @@ import { MAKOBOT_OFFLINE, OFFLINE_MESSAGE } from "@/lib/offline";
 // anyone but an admin: otherwise anyone holding an old installer could sign
 // in here and activate it without an invitation. Existing keys keep working
 // and GET still shows a signed-in person the key they already have.
-export async function POST() {
+export async function POST(req: Request) {
+  // Same-origin only, like every other route that changes something (audit round 3, Claude L5). No body is needed.
+  const refused = refuseUnlessSameOriginJson(req, { body: false });
+  if (refused) return refused;
   const session = await auth();
   if (!session?.user?.email || !session.user.id) {
     return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
@@ -31,9 +35,9 @@ export async function POST() {
     return NextResponse.json({ error: OFFLINE_MESSAGE }, { status: 410 });
   }
 
-  // Generate and store new key
-  const key = generateLicenseKey(session.user.email);
-  const record = await createLicenseKey(userId, key, "free");
+  // Generate and store a new key, once: two requests at once get the same one.
+  const email = session.user.email;
+  const { record } = await getOrCreateLicenseKey(userId, () => generateLicenseKey(email), "free");
 
   return NextResponse.json({ key: record.key, tier: record.tier, status: record.status });
 }

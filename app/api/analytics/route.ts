@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { trackPageView, BOT_UA_RX } from "@/lib/db";
 import { ipOf } from "@/lib/ratelimit";
+import { readJsonFields } from "@/lib/request-guard";
 
 // Build 316 audit (MEDIUM): this is an unauthenticated public POST — cap every
 // stored field so it can't be scripted with megabyte strings to bloat the DB.
@@ -35,7 +36,7 @@ function rateLimited(ip: string): boolean {
 
 export async function POST(req: NextRequest) {
   try {
-    const { path, referrer } = await req.json();
+    const { path, referrer } = await readJsonFields(req);
     // An invitation page's address carries its private link code: never store it.
     const capped = cap(path, 500);
     const safePath = capped && capped.startsWith("/invite/") ? "/invite/[private]" : capped;

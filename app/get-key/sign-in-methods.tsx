@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { signIn, signOut, useSession } from "next-auth/react";
 import { authJsProviderId, useMicrosoftSignIn } from "../use-microsoft-signin";
+import { outcomeUnknown, readAnswer, answerConfirms } from "@/lib/admin-outcome";
 
 /**
  * "Sign-in methods" for a signed-in person (audit round 1e): which providers
@@ -33,6 +34,9 @@ const LINK_MESSAGES: Record<string, string> = {
   failed: "Linking didn't work. Try again, or email support@makobot.com.",
 };
 
+// A sign-out with no clear answer (round 3n): it may have worked.
+const UNCONFIRMED_SIGN_OUT = "We were unable to verify the sign-out. Please refresh the page. If you are no longer signed in, the process succeeded.";
+
 const BUTTON =
   "px-4 py-2 rounded-lg border border-[#cfd9e5] bg-white text-sm font-semibold text-[#3d5273] hover:bg-[#f1f5f9] disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#0061aa]";
 
@@ -41,19 +45,28 @@ export default function SignInMethods() {
   const [message, setMessage] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [needReauth, setNeedReauth] = useState(false);
+  // The last reload failed: the list shown is the last one read, maybe out of date (round 3n).
+  const [stale, setStale] = useState(false);
   const { data: session } = useSession();
   const signInProvider: Provider = session?.user?.signInProvider ?? "google";
   const microsoft = useMicrosoftSignIn();
 
-  const load = useCallback(async () => {
+  // True only when the list was read from the server just now (round 3n).
+  const load = useCallback(async (): Promise<boolean> => {
     try {
       const res = await fetch("/api/account/sign-in-methods", { cache: "no-store" });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.error || "Could not load your sign-in methods.");
+      if (!Array.isArray(data?.methods)) throw new Error("Could not load your sign-in methods.");
       setMethods(data.methods as Method[]);
+      setStale(false);
+      return true;
     } catch (e) {
-      setMethods([]);
+      // A failed reload keeps the list last read, marked out of date; it is never replaced by an empty one.
+      setMethods((prev) => prev ?? []);
+      setStale(true);
       setMessage(e instanceof Error ? e.message : "Could not load your sign-in methods.");
+      return false;
     }
   }, []);
 
@@ -83,12 +96,17 @@ export default function SignInMethods() {
     setMessage("");
     try {
       const res = await fetch("/api/account/sign-out-everywhere", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.error || "That didn't work. Try again.");
-      setMessage("Signed out everywhere. Taking you back to the sign-in page…");
-      await signOut({ redirectTo: "/get-key" });
+      const data = await readAnswer(res);
+      if (res.ok && answerConfirms(data)) {
+        setMessage("Signed out everywhere. Taking you back to the sign-in page…");
+        await signOut({ redirectTo: "/get-key" });
+        return;
+      }
+      // No clear answer (a server error, or a reply that was lost, round 3n): it may have worked.
+      if (res.ok || outcomeUnknown(res.status)) throw new Error(UNCONFIRMED_SIGN_OUT);
+      throw new Error(typeof data?.error === "string" && data.error ? data.error : "That didn't work. Try again.");
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : "That didn't work. Try again.");
+      setMessage(e instanceof TypeError ? UNCONFIRMED_SIGN_OUT : e instanceof Error ? e.message : UNCONFIRMED_SIGN_OUT);
       setBusy(false);
     }
   }
@@ -102,12 +120,13 @@ export default function SignInMethods() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ provider }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (askedToReauth(res, data)) {
+      const data = await readAnswer(res);
+      if (askedToReauth(res, data ?? {})) {
         setBusy(false);
         return;
       }
-      if (!res.ok) throw new Error(data?.error || "Linking didn't start. Try again.");
+      // Only a clear yes starts the provider's sign-in (round 3n); anything else is safe to try again.
+      if (!res.ok || !answerConfirms(data)) throw new Error((typeof data?.error === "string" && data.error) || "Linking didn't start. Try again.");
       // The provider's own sign-in; it comes back to this page with ?link=…
       await signIn(authJsProviderId(provider), { redirectTo: "/get-key" });
     } catch (e) {
@@ -126,18 +145,41 @@ export default function SignInMethods() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ provider: m.provider, accountId: m.accountId }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (askedToReauth(res, data)) return;
-      if (!res.ok) throw new Error(data?.error || "Unlinking didn't work. Try again.");
-      // Unlinking ends every session of the account, this one included
-      // (lib/session-check.ts), so the page reloads to the sign-in buttons.
-      setMessage(`${NAMES[m.provider]} unlinked. For safety you've been signed out everywhere; sign in again.`);
-      window.setTimeout(() => window.location.reload(), 2500);
-    } catch (e) {
-      setMessage(e instanceof Error ? e.message : "Unlinking didn't work. Try again.");
+      const data = await readAnswer(res);
+      if (askedToReauth(res, data ?? {})) return;
+      if (res.ok && answerConfirms(data)) {
+        // Unlinking ends every session of the account, this one included
+        // (lib/session-check.ts), so the page reloads to the sign-in buttons.
+        setMessage(`${NAMES[m.provider]} unlinked. For safety you've been signed out everywhere; sign in again.`);
+        window.setTimeout(() => window.location.reload(), 2500);
+        return;
+      }
+      // A server error, or a reply that was lost (rounds 3m, 3n): it may have been unlinked anyway.
+      if (res.ok || outcomeUnknown(res.status)) {
+        await unlinkUnconfirmed(m.provider);
+        return;
+      }
+      setMessage((typeof data?.error === "string" && data.error) || "Unlinking didn't work. Try again.");
+    } catch {
+      // No answer at all: it may have been unlinked anyway.
+      await unlinkUnconfirmed(m.provider);
     } finally {
       setBusy(false);
     }
+  }
+
+  /**
+   * After an Unlink with no clear answer: read the list again, and only call
+   * it current when that read worked (round 3n). Otherwise the list stays as
+   * it was, marked out of date.
+   */
+  async function unlinkUnconfirmed(provider: Provider) {
+    const reloaded = await load();
+    setMessage(
+      reloaded
+        ? `We could not verify if ${NAMES[provider]} was unlinked. The list above reflects current data. Please sign back in if you had been signed out.`
+        : `We could not verify if ${NAMES[provider]} was unlinked, and the list failed to update. Please reload the page to view current connections.`,
+    );
   }
 
   const onlyOne = (methods?.length ?? 0) < 2;
@@ -173,6 +215,9 @@ export default function SignInMethods() {
           ))}
         </ul>
       ) : null}
+      {stale && methods !== null && (
+        <p className="mb-4 text-xs text-[#8a4b00]">The information here might be stale. Refresh the page to see the latest version.</p>
+      )}
 
       <div className="flex flex-wrap gap-3">
         <button type="button" onClick={() => link("google")} disabled={busy} className={BUTTON}>

@@ -58,20 +58,24 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           </Link>
         </div>
 
-        <nav className="flex-1 p-4">
+        <nav aria-label="Admin" className="flex-1 p-4">
           {navItems.map((item) => {
             const active = pathname === item.href;
             return (
               <Link
                 key={item.href}
                 href={item.href}
+                aria-current={active ? "page" : undefined}
                 className={`flex items-center gap-3 px-4 py-3 rounded-lg mb-1 text-sm transition-colors ${
                   active
                     ? "bg-[#0061aa]/10 text-[#0061aa] font-medium"
                     : "text-[#5e5e5e] hover:bg-[#dbdbdb]/50 hover:text-[#333333]"
                 }`}
               >
-                <span className="text-base">{item.icon}</span>
+                {/* Decoration only: screen readers read the label, not the emoji (audit round 3, Claude L9). */}
+                <span className="text-base" aria-hidden="true">
+                  {item.icon}
+                </span>
                 {item.label}
               </Link>
             );

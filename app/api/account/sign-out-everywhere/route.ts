@@ -3,7 +3,7 @@ import { auth } from "@/lib/auth";
 import { bumpSessionVersion } from "@/lib/db";
 import { refuseUnlessSameOriginJson } from "@/lib/request-guard";
 import { rateLimit } from "@/lib/ratelimit";
-import { scheduleNotice } from "@/lib/account-notice";
+import { sendNoticesSoon } from "@/lib/admin-notice";
 
 /**
  * "Sign out everywhere" (audit round 2, M3). Moves the account's
@@ -33,6 +33,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "That didn't work. Try again in a minute." }, { status: 503, headers: NO_STORE });
   }
   console.log(`[auth] SIGNED OUT EVERYWHERE: user ${userId}.`);
-  scheduleNotice(userId, { kind: "signed-out-everywhere" });
+  // The account's notice was queued in the same transaction (round 3l); sent now, retried by the cron.
+  sendNoticesSoon();
   return NextResponse.json({ ok: true }, { headers: NO_STORE });
 }

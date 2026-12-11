@@ -245,7 +245,9 @@ export default function PrivacyPage() {
               whether you are an administrator, and a counter that we change to sign out every session of an account when one of its sign-in methods
               is unlinked, its administrator rights change, or you press &ldquo;Sign out everywhere&rdquo;. Linking or unlinking a sign-in method
               needs a sign-in from the last 10 minutes. When a sign-in method is linked or unlinked, administrator rights change, or the account is
-              signed out everywhere, we email the account&apos;s address to say so. Our server logs note refused sign-ins and changes to sign-in
+              signed out everywhere, we email the account&apos;s address to say so. We log each of these emails, noting the recipient address,
+              subject line, timestamp, and delivery status. This allows us to resend any message that fails to arrive. Each record is erased one year
+              after the email is delivered (one that failed is kept until we have dealt with it), and those for emails sent to your own address are removed as soon as your account is deleted. Our server logs note refused sign-ins and changes to sign-in
               methods by account number and the provider&apos;s ID. When an email from the site cannot be delivered, the log records only the part of
               the address after the @, never the whole address.
               Before MakoBot became invitation-only, people signed in to get a free license key; we keep that key with their account until they ask

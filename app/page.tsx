@@ -307,7 +307,7 @@ export default async function Home() {
             <FeatureCard
               icon="scan"
               title="Secrets scrubbed"
-              description="API keys, tokens and connection strings are scrubbed before anything is saved to memory, written to a transcript, or shown to a second AI."
+              description="MakoBot strips API keys, tokens, and other secrets from saved Claude Code transcripts, logs, and memory notes. On top of that, a second AI is never given access to those details when asked for an opinion. The messages you type remain unchanged."
             />
             <FeatureCard
               icon="key"

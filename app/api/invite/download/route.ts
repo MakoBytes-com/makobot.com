@@ -1,3 +1,4 @@
+import { readJsonFields } from "@/lib/request-guard";
 import { NextRequest, NextResponse } from "next/server";
 import { rateLimit, ipOf } from "@/lib/ratelimit";
 import { presignGet } from "@/lib/r2";
@@ -12,7 +13,7 @@ export async function POST(req: NextRequest) {
   const ip = ipOf(req) ?? "unknown";
   if (!rateLimit(`invite-download:${ip}`, 10, 60_000).ok) return NextResponse.json({ error: "Too many tries. Wait a minute and try again." }, { status: 429 });
 
-  const body = await req.json().catch(() => ({}));
+  const body = await readJsonFields(req);
   const token = typeof body.token === "string" ? body.token.slice(0, 80) : "";
 
   try {

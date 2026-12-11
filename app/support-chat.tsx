@@ -23,6 +23,8 @@ import Turnstile from "./turnstile";
 interface Turn {
   role: "user" | "assistant";
   text: string;
+  /** The site's signature on an answer it gave (audit round 3); sent back with a ticket so the answer counts as the assistant's. */
+  sig?: string;
 }
 
 const OPENER: Turn = {
@@ -129,7 +131,7 @@ export default function SupportChat() {
         throw new Error(j.error ?? "That did not work.");
       }
       if (typeof j.pass === "string") setPass(j.pass);
-      setTurns((cur) => [...cur, { role: "assistant", text: j.answer }]);
+      setTurns((cur) => [...cur, { role: "assistant", text: j.answer, ...(typeof j.sig === "string" ? { sig: j.sig } : {}) }]);
       if (j.escalate) {
         setHandoff(true);
         setMessage(t);
