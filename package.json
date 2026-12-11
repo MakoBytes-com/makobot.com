@@ -10,15 +10,15 @@
     "lint": "eslint"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.14.0",
+    "@anthropic-ai/sdk": "^1.18.0",
     "@noble/post-quantum": "^0.7.1",
-    "lucide-react": "^1.82.0",
-    "next": "^16.4.6",
+    "lucide-react": "^1.89.0",
+    "next": "^16.5.1",
     "next-auth": "^5.0.0-beta.31",
-    "postgres": "^4.1.1",
+    "postgres": "^4.2.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "recharts": "^3.11.2",
+    "recharts": "^3.11.3",
     "server-only": "^0.0.1"
   },
   "devDependencies": {
@@ -27,7 +27,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.4.6",
+    "eslint-config-next": "16.5.1",
     "tailwindcss": "^4",
     "typescript": "^6"
   },
