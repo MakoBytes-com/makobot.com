@@ -1087,7 +1087,7 @@ export async function deleteUser(userId: number, actorId: number): Promise<Delet
       if (keys.length) {
         await tx`
           UPDATE update_events SET license_key = NULL, ip = NULL, user_agent = NULL
-          WHERE license_key = ANY(${tx.array(keys)}) OR license_key = ANY(${tx.array(prints)})
+          WHERE license_key = ANY(${keys}::text[]) OR license_key = ANY(${prints}::text[])
         `;
       }
     }
@@ -1165,7 +1165,7 @@ export async function getSetting(key: string): Promise<string | null> {
 export async function getSettings(keys: string[]): Promise<Record<string, string>> {
   const sql = getDb();
   await ensureSettingsTable();
-  const rows = await sql`SELECT key, value FROM site_settings WHERE key = ANY(${sql.array(keys)})`;
+  const rows = await sql`SELECT key, value FROM site_settings WHERE key = ANY(${keys}::text[])`;
   return Object.fromEntries(rows.map((r) => [String(r.key), String(r.value)]));
 }
 

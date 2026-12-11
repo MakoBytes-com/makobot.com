@@ -92,7 +92,7 @@ try {
     const updated = await tx`
       UPDATE makobot.users
          SET is_admin = ${!revoke}, session_version = session_version + 1
-       WHERE id = ANY(${tx.array(users.map((u) => Number(u.id)))}::int[])
+       WHERE id = ANY(${users.map((u) => Number(u.id))}::int[])
       RETURNING id, email, is_admin, session_version`;
 
     if (key) {
