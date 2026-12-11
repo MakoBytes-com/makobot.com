@@ -16,7 +16,7 @@ function H({ children }: { children: React.ReactNode }) {
 
 export default function TermsPage() {
   return (
-    <div className="min-h-screen px-6 py-20">
+    <main id="main" className="min-h-screen px-6 py-20">
       <div className="max-w-3xl mx-auto">
         <div className="mb-12">
           <Logo size={48} />
@@ -154,11 +154,13 @@ export default function TermsPage() {
           <section>
             <H>The website, support, and what you send us</H>
             <p>
-              Anyone can sign in at makobot.com with Google or GitHub, which creates a website account tied to that sign-in. You can link the other
-              one, or remove one, under &ldquo;Sign-in methods&rdquo;; removing one signs your account out everywhere. You are responsible for the
-              sign-in methods linked to your account. When you use the contact page, email support, or choose &ldquo;Talk to a person&rdquo; in the
-              Help chat, the messages you send become part of a support ticket that we may keep, read, and use to answer you and to improve the app
-              and its documentation. A Help chat you close without choosing &ldquo;Talk to a person&rdquo; does not become a ticket. Do not send us passwords, license keys for other software, or anyone else&apos;s
+              Anyone can sign in at makobot.com with Google or GitHub, which creates a website account tied to that sign-in. Mako Logics staff can
+              also sign in with their Mako Logics Microsoft work account; it accepts no other Microsoft accounts. You can link another sign-in
+              method, or remove one, under &ldquo;Sign-in methods&rdquo; (this needs a sign-in from the last 10 minutes); removing one signs your account
+              out everywhere, and so does &ldquo;Sign out everywhere&rdquo;. You are responsible for the sign-in methods linked to your account. When
+              you use the contact page or choose &ldquo;Talk to a person&rdquo; in the Help chat, the messages you send become part of a support
+              ticket, and email you send to support is kept in our support mailbox; we may keep, read, and use either to answer you and to improve
+              the app and its documentation, as the Privacy Policy describes. A Help chat you close without choosing &ldquo;Talk to a person&rdquo; does not become a ticket. Do not send us passwords, license keys for other software, or anyone else&apos;s
               personal information.
             </p>
           </section>
@@ -243,6 +245,6 @@ export default function TermsPage() {
           </Link>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

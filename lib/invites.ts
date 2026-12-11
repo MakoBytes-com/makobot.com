@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
-import { getDb, getSetting, setSetting, ensureSettingsTable } from "./db";
+import { getDb, getSettings, setSetting, ensureSettingsTable } from "./db";
 
 /* MakoBot by invitation (2026-12-09).
  *
@@ -310,15 +310,12 @@ export type InviteSwitches = { allOff: boolean; allOffMessage: string; minBuild:
 
 export async function getSwitches(): Promise<InviteSwitches> {
   await ensureInviteTables();
-  const [allOff, msg, min] = await Promise.all([
-    getSetting("invite_all_off"),
-    getSetting("invite_all_off_message"),
-    getSetting("invite_min_build"),
-  ]);
+  // One query for all three (audit round 2, L10): every copy's check-in reads them.
+  const s = await getSettings(["invite_all_off", "invite_all_off_message", "invite_min_build"]);
   return {
-    allOff: allOff === "1",
-    allOffMessage: msg || "",
-    minBuild: Number(min) || 0,
+    allOff: s.invite_all_off === "1",
+    allOffMessage: s.invite_all_off_message || "",
+    minBuild: Number(s.invite_min_build) || 0,
   };
 }
 

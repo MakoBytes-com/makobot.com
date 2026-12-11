@@ -6,6 +6,7 @@ import { useSession, signIn } from "next-auth/react";
 import { Logo } from "../components";
 import RequestInvite from "../request-invite";
 import SignInMethods from "./sign-in-methods";
+import { authJsProviderId, useMicrosoftSignIn } from "../use-microsoft-signin";
 import { OFFLINE_HEADING, OFFLINE_BODY } from "@/lib/offline";
 
 /**
@@ -20,23 +21,25 @@ export default function GetKeyPage() {
   // Set by lib/auth.ts when a sign-in was turned away (read once, client side).
   const [signInError, setSignInError] = useState<string | null>(null);
   const [refusedProvider, setRefusedProvider] = useState("Google");
+  const microsoft = useMicrosoftSignIn();
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     const e = q.get("error");
     // eslint-disable-next-line react-hooks/set-state-in-effect -- read the URL once after mount
     if (e) setSignInError(e);
     if (q.get("provider") === "github") setRefusedProvider("GitHub");
+    if (q.get("provider") === "microsoft") setRefusedProvider("Microsoft");
   }, []);
 
   // NextAuth sends people here with ?callbackUrl=/admin; send them back there.
-  function signInWith(provider: "google" | "github") {
+  function signInWith(provider: "google" | "github" | "microsoft") {
     const cb = new URLSearchParams(window.location.search).get("callbackUrl");
     const safe = cb && cb.startsWith("/") && !cb.startsWith("//") ? cb : "/get-key";
-    signIn(provider, { redirectTo: safe });
+    signIn(authJsProviderId(provider), { redirectTo: safe });
   }
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center px-6 py-20">
+    <main id="main" className="min-h-screen flex flex-col items-center justify-center px-6 py-20">
       <div className="absolute top-1/3 left-1/2 -translate-x-1/2 w-[500px] h-[500px] rounded-full bg-[#0061aa] opacity-[0.05] blur-[120px] pointer-events-none" />
 
       <Logo size={80} />
@@ -51,7 +54,9 @@ export default function GetKeyPage() {
         <p role="alert" className="mt-8 max-w-lg text-sm text-[#7a4b00] bg-[#fff8e6] border border-[#f3d48a] rounded-lg px-4 py-3 text-center leading-relaxed">
           {signInError === "link-refused"
             ? `That ${refusedProvider} account isn't linked to your MakoBot account. Sign in the way you did before, then come back to this page and choose Link ${refusedProvider} under Sign-in methods. Or email support@makobot.com and we'll help.`
-            : "That sign-in didn't go through. Try again, or email support@makobot.com."}
+            : signInError === "try-again"
+              ? "We couldn't check that sign-in just now. Wait a minute and try again, or email support@makobot.com."
+              : "That sign-in didn't go through. Try again, or email support@makobot.com."}
         </p>
       )}
 
@@ -71,11 +76,20 @@ export default function GetKeyPage() {
               Site admin? Sign in with{" "}
               <button type="button" onClick={() => signInWith("google")} className="underline hover:no-underline">
                 Google
-              </button>{" "}
-              or{" "}
+              </button>
+              {microsoft ? ", " : " or "}
               <button type="button" onClick={() => signInWith("github")} className="underline hover:no-underline">
                 GitHub
               </button>
+              {microsoft && (
+                <>
+                  {" "}
+                  or{" "}
+                  <button type="button" onClick={() => signInWith("microsoft")} className="underline hover:no-underline">
+                    Microsoft
+                  </button>
+                </>
+              )}
               .
             </span>
           )}
@@ -87,6 +101,6 @@ export default function GetKeyPage() {
       <Link href="/" className="mt-6 text-sm text-[#666666] hover:text-[#5e5e5e] transition-colors">
         &larr; Back to makobot.com
       </Link>
-    </div>
+    </main>
   );
 }

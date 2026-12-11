@@ -3,6 +3,8 @@ import { auth } from "@/lib/auth";
 import { rateLimit, clientKey, rateLimitHeaders, ipOf, ipPrefix } from "@/lib/ratelimit";
 import { createTicket, processTicketAlerts, sendLegacyTicketAlert, type ChatTurn } from "@/lib/support";
 import { verifyTurnstile } from "@/lib/turnstile";
+import { isStrictEmail } from "@/lib/email-address";
+import { badJsonBody, readJsonObject } from "@/lib/request-guard";
 
 /**
  * A visitor or a signed-in user asks for a person. Saves the ticket and
@@ -17,7 +19,6 @@ export const maxDuration = 60;
 
 const LIMIT = 5;
 const WINDOW_MS = 60 * 60_000;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
 
 export async function POST(request: Request) {
   const rl = rateLimit(clientKey(request, "support-ticket"), LIMIT, WINDOW_MS);
@@ -26,12 +27,8 @@ export async function POST(request: Request) {
   }
   if (!process.env.DATABASE_URL) return NextResponse.json({ error: "Support is not available right now. Email support@makobot.com." }, { status: 503 });
 
-  let body: Record<string, unknown>;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Malformed request." }, { status: 400 });
-  }
+  const body = await readJsonObject(request);
+  if (!body) return badJsonBody();
 
   const session = await auth().catch(() => null);
   const sessionEmail = session?.user?.email?.trim().toLowerCase() || null;
@@ -49,12 +46,14 @@ export async function POST(request: Request) {
         .slice(-20)
     : [];
 
-  if (!email || !EMAIL_RE.test(email)) return NextResponse.json({ error: "Enter an email address we can reply to." }, { status: 400 });
+  // Strict: the address becomes the owner alert's reply_to (audit round 2, M2).
+  if (!isStrictEmail(email)) return NextResponse.json({ error: "Enter an email address we can reply to." }, { status: 400 });
   if (message.length < 5) return NextResponse.json({ error: "Tell us what is going on, in a sentence or two." }, { status: 400 });
 
-  // Every public form gets a captcha. Fail-closed when the secret is set; a
-  // signed-in user is already a known person and skips it.
-  if (!sessionEmail) {
+  // Every public form gets a captcha, fail-closed when the secret is set.
+  // Only an admin skips it: anyone can make a Google or GitHub account, so
+  // being signed in alone proves nothing (audit round 2, L11).
+  if (!session?.user?.isAdmin) {
     const turnstile = await verifyTurnstile(typeof body.turnstileToken === "string" ? body.turnstileToken : null, ipOf(request));
     if (!turnstile.ok) {
       return NextResponse.json({ error: "The human check did not pass. Reload the page and try again, or email support@makobot.com." }, { status: 400 });

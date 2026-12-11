@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { refuseUnlessSameOriginJson } from "@/lib/request-guard";
 
 // One-shot DB optimization — adds indexes the post-Neon→Supabase migration
 // didn't carry over. Idempotent (CREATE INDEX IF NOT EXISTS), admin-gated.
@@ -10,8 +11,15 @@ import { getDb } from "@/lib/db";
 // — a sequential scan of every row in those tables. With proper indexes
 // these queries return in milliseconds.
 //
-// Hit GET /api/admin/optimize-db once and the dashboard will be fast forever.
-export async function GET() {
+// POST /api/admin/optimize-db once (signed in as an admin, from the site,
+// e.g. in the browser console: fetch("/api/admin/optimize-db", {method:"POST",
+// headers:{"Content-Type":"application/json"}, body:"{}"})) and the dashboard
+// is fast for good. It was a GET until audit round 2 (L2): a GET that changes
+// the database can be set off by any other site's link, since a top-level
+// navigation carries the SameSite=Lax session cookie.
+export async function POST(req: Request) {
+  const refused = refuseUnlessSameOriginJson(req);
+  if (refused) return refused;
   const session = await auth();
   if (!session?.user?.isAdmin) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });

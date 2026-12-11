@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 
 export default function ContactPage() {
   return (
-    <div className="min-h-screen px-6 py-20">
+    <main id="main" className="min-h-screen px-6 py-20">
       <div className="max-w-3xl mx-auto">
         <div className="mb-10">
           <Logo size={48} />
@@ -64,6 +64,6 @@ export default function ContactPage() {
           </Link>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

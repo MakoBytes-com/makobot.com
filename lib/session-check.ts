@@ -26,7 +26,7 @@ export interface SessionClaims {
   isAdmin: boolean;
 }
 
-const IDP_RX = /^(google|github):([0-9A-Za-z_-]{1,255})$/;
+const IDP_RX = /^(google|github|microsoft):([0-9A-Za-z_-]{1,255})$/;
 
 function parseIdp(idp: unknown): { provider: SignInProvider; accountId: string } | null {
   const m = typeof idp === "string" ? IDP_RX.exec(idp) : null;

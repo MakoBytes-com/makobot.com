@@ -1,62 +1,82 @@
 "use client";
 
-import { useShownBuild } from "@/lib/use-build";
 import { VERCEL_DASHBOARD_BASE } from "@/lib/vercel-team";
 
-const services: Array<{ name: string; url: string; description: string; category: string; showsBuild?: boolean }> = [
+// Kept current by hand (ChatGPT round 2, L8: it still pointed at Neon and
+// GitHub Releases). This page ships in the public JavaScript like every
+// client page, so it names services and dashboards only, never a key, an
+// id or anything about a person.
+const services: Array<{ name: string; url: string; description: string; category: string }> = [
   {
     name: "Vercel",
     url: `${VERCEL_DASHBOARD_BASE}/makobot-com`,
-    description: "Hosting and deployment platform. makobot.com is deployed here with automatic deploys on git push. Manages SSL, CDN, and serverless functions.",
+    description:
+      "Hosting. makobot.com runs here (pages, API routes, the 10-minute support-alerts cron). A push does NOT publish: each new master commit asks for a release, and it goes live only after a Face ID approval on an approver's phone.",
     category: "Hosting",
   },
   {
     name: "GitHub",
     url: "https://github.com/MakoBytes-com/makobot.com",
-    description: "Source code repository. Public repo under the MakoBytes-com org (renamed from previous-org; old URL still 301-redirects). All code changes are pushed here and auto-deployed by Vercel.",
+    description:
+      "Source code, under the MakoBytes-com org. master is locked; the Release request workflow puts each commit on the approvers' phones. Database backups run nightly from the private makobot.com-backups repo.",
     category: "Code",
   },
   {
-    name: "Neon",
-    url: "https://console.neon.tech",
-    description: "Serverless PostgreSQL database. Stores users, license keys, downloads, and analytics. Project: makobot, Region: US East 1.",
+    name: "Supabase",
+    url: "https://supabase.com/dashboard",
+    description:
+      "PostgreSQL database: schema \"makobot\" in the shared Mako Logics project, used through the transaction pooler. Holds accounts, sign-in methods, invitations and check-ins, support tickets, settings and analytics. Schema changes are the files in db/migrations, applied by hand.",
     category: "Database",
+  },
+  {
+    name: "Cloudflare R2 (invitation downloads)",
+    url: "https://dash.cloudflare.com",
+    description:
+      "The signed invitation installers live in a private R2 bucket. Nothing in it is public: an invited person gets a download link signed for ten minutes. Builds are approved for invitations in Admin > Invitations.",
+    category: "Distribution",
+  },
+  {
+    name: "Cloudflare (DNS, email, Turnstile)",
+    url: "https://dash.cloudflare.com",
+    description:
+      "DNS for makobot.com (points to Vercel), the Email Service that sends support replies and owner alerts through the Mako mail gate, and the Turnstile human check on the contact and help forms.",
+    category: "Network",
   },
   {
     name: "Google Cloud Console (OAuth)",
     url: "https://console.cloud.google.com/apis/credentials",
-    description: "Google OAuth credentials for user sign-in. Project: MakoBot. Client ID: 1055659970585-... Used by NextAuth for Google sign-in on /get-key.",
+    description: "Google sign-in credentials used by Auth.js on /get-key. GitHub sign-in uses a GitHub OAuth app, managed on GitHub.",
     category: "Auth",
   },
   {
-    name: "Cloudflare",
-    url: "https://dash.cloudflare.com",
-    description: "DNS management for makobot.com domain. Points to Vercel. Also provides DDoS protection and caching.",
-    category: "DNS",
+    name: "Microsoft Entra (sign-in app)",
+    url: "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
+    description:
+      "The \"makobot.com sign-in\" app registration behind Sign in with Microsoft: single-tenant, staff accounts only. Its client secret expires in December 2028; renew it there and replace AUTH_MICROSOFT_ENTRA_ID_SECRET in Vercel.",
+    category: "Auth",
+  },
+  {
+    name: "Anthropic Console",
+    url: "https://console.anthropic.com",
+    description: "The site's own API key for the Help chat. If the chat stops answering, Admin is emailed; billing is the usual cause.",
+    category: "AI",
   },
   {
     name: "Azure Portal (Code Signing)",
     url: "https://portal.azure.com/#view/Microsoft_Azure_TrustedSigning",
-    description: "Azure Trusted Signing for code-signing the MakoBot desktop app. Resource: makologics (East US). Every build's app and installer are signed by Mako Logics LLC; a fresh short-lived certificate is issued per signing, so the intermediate CA name changes from build to build.",
+    description:
+      "Azure Trusted Signing for the MakoBot desktop app. Every build's app and installer are signed by Mako Logics LLC; a fresh short-lived certificate is issued per signing, so the intermediate CA name changes from build to build.",
     category: "Security",
-  },
-  {
-    name: "GitHub Releases (Downloads)",
-    url: "https://github.com/MakoBytes-com/makobot.com/releases",
-    description: "MakoBot-Setup.zip (the signed desktop installer) is a release asset on the makobot.com repo. The tag v2.0.0 is reused and the release is retitled \"Build N\" on every publish; the app's own update check compares against that title. publish.ps1 also registers each build in the App Versions list, which is where this site reads the current build number from. The /get-key download button points here via the DOWNLOAD_URL env var.",
-    category: "Distribution",
-    showsBuild: true,
   },
   {
     name: "Google Search Console",
     url: "https://search.google.com/search-console",
-    description: "SEO monitoring and search performance data for makobot.com. Submit sitemaps, check indexing status, monitor search queries.",
+    description: "Search performance and indexing for makobot.com, and the sitemap.",
     category: "SEO",
   },
 ];
 
 export default function AdminServicesPage() {
-  const build = useShownBuild();
   return (
     <div>
       <h1 className="text-2xl font-bold text-[#333333] mb-2">Services & Vendors</h1>
@@ -83,7 +103,6 @@ export default function AdminServicesPage() {
                 </div>
                 <p className="text-sm text-[#5e5e5e] leading-relaxed">
                   {s.description}
-                  {s.showsBuild ? ` Current release: Build ${build}.` : ""}
                 </p>
                 <p className="text-xs text-[#666666] mt-2 group-hover:text-[#0061aa] transition-colors">{s.url}</p>
               </div>

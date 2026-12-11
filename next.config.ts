@@ -12,19 +12,23 @@ import type { NextConfig } from "next";
 // Vercel Analytics / Speed Insights hosts and raw.githubusercontent.com, none
 // of which the site uses. 'unsafe-inline' stays until scripts move to nonces.
 const isDev = process.env.NODE_ENV !== "production";
+// vercel.live is the Vercel toolbar / preview comments: previews and local
+// builds only, never the production site (audit round 2, L4).
+const vercelLive = process.env.VERCEL_ENV === "production" ? "" : " https://vercel.live";
 const csp = [
   "default-src 'self'",
   // challenges.cloudflare.com is Turnstile (script, iframe, verification
   // calls); omit it and the captcha on the contact and help forms silently never renders.
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""} https://accounts.google.com https://vercel.live https://challenges.cloudflare.com`,
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""} https://accounts.google.com${vercelLive} https://challenges.cloudflare.com`,
   "style-src 'self' 'unsafe-inline'",
   // Google / GitHub profile pictures in Admin > Users.
   "img-src 'self' data: blob: https://lh3.googleusercontent.com https://avatars.githubusercontent.com",
   "font-src 'self' data:",
-  "connect-src 'self' https://accounts.google.com https://vercel.live https://challenges.cloudflare.com",
+  `connect-src 'self' https://accounts.google.com${vercelLive} https://challenges.cloudflare.com`,
   "media-src 'self'",
   "frame-src 'self' https://accounts.google.com https://challenges.cloudflare.com",
-  "form-action 'self' https://accounts.google.com",
+  // The sign-in providers' pages, should a sign-in ever post a form to them.
+  "form-action 'self' https://accounts.google.com https://login.microsoftonline.com",
   "object-src 'none'",
   "base-uri 'self'",
   "frame-ancestors 'none'",
@@ -34,7 +38,8 @@ const csp = [
 const securityHeaders = [
   { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
   { key: "X-Content-Type-Options", value: "nosniff" },
-  { key: "X-Frame-Options", value: "SAMEORIGIN" },
+  // DENY, to agree with frame-ancestors 'none' above (audit round 2, L4).
+  { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   { key: "Permissions-Policy", value: "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()" },
   { key: "Content-Security-Policy", value: csp },

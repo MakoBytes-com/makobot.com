@@ -44,6 +44,9 @@ export function BackToTop() {
 
   const scrollToTop = () => {
     window.scrollTo({ top: 0, behavior: "smooth" });
+    // The button hides itself at the top: move focus to the page so it is
+    // not left on a hidden control.
+    document.getElementById("main-content")?.focus({ preventScroll: true });
   };
 
   return (
@@ -51,6 +54,11 @@ export function BackToTop() {
       type="button"
       onClick={scrollToTop}
       aria-label="Back to top"
+      // While it is invisible it is out of the Tab order and hidden from
+      // screen readers too (ChatGPT round 2, L6): a see-through button must
+      // never take keyboard focus.
+      tabIndex={visible ? 0 : -1}
+      aria-hidden={visible ? undefined : true}
       className={`fixed bottom-6 left-6 z-50 w-12 h-12 rounded-full bg-[#0061aa] hover:bg-[#004d88] text-white flex items-center justify-center shadow-lg transition-all duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#0061aa] ${
         visible
           ? "opacity-100 translate-y-0 pointer-events-auto"
@@ -399,7 +407,7 @@ export function Footer() {
             <Logo size={32} />
             <div>
               <p className="text-sm font-extrabold tracking-tight gradient-text">MakoBot</p>
-              <p className="text-xs text-[#666666]">by <a href="https://makologics.com" target="_blank" rel="noopener" className="hover:text-[#555555] transition-colors">Mako Logics</a></p>
+              <p className="text-xs text-[#666666]">by <a href="https://makologics.com" target="_blank" rel="noopener" className="hover:text-[#555555] transition-colors">Mako Logics LLC</a></p>
             </div>
           </div>
 
@@ -407,7 +415,7 @@ export function Footer() {
 
         <div className="mt-8 pt-6 border-t border-[#dbdbdb]/30 flex flex-col sm:flex-row items-center justify-between gap-4">
           <p className="text-xs text-[#5e5e5e]">
-            &copy; {new Date().getFullYear()} Mako Logics. All rights reserved.
+            &copy; {new Date().getFullYear()} Mako Logics LLC. All rights reserved.
           </p>
           <div className="flex gap-4 text-xs text-[#666666]">
             <Link href="/contact" className="hover:text-[#555555] transition-colors">Contact</Link>

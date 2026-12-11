@@ -93,7 +93,7 @@ const jsonLd = {
       dateModified: SITE_BUILT_AT.slice(0, 10),
       author: {
         "@type": "Organization",
-        name: "Mako Logics",
+        name: "Mako Logics LLC",
         url: "https://www.makobot.com",
       },
     },
@@ -104,7 +104,7 @@ const jsonLd = {
     },
     {
       "@type": "Organization",
-      name: "Mako Logics",
+      name: "Mako Logics LLC",
       url: "https://www.makobot.com",
       brand: {
         "@type": "Brand",

@@ -97,7 +97,8 @@ export default function ContactForm() {
         <p className="text-xs text-[#5f6f86] tabular-nums">{message.length} / 4000</p>
       </div>
 
-      {!signedInEmail && <Turnstile key={checkRound} action="contact" />}
+      {/* Only an admin skips the human check (audit round 2, L11). */}
+      {!session?.user?.isAdmin && <Turnstile key={checkRound} action="contact" />}
 
       {error && (
         <p role="alert" className="text-sm text-[#a8232b] bg-[#fef2f2] border border-[#ffcaca] rounded-lg px-3 py-2">

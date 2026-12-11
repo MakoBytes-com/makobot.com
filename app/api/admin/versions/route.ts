@@ -7,6 +7,7 @@ import {
   upsertAppVersion,
 } from "@/lib/db";
 import { refreshShownBuild } from "@/lib/build";
+import { badJsonBody, readJsonObject, refuseUnlessSameOriginJson } from "@/lib/request-guard";
 
 // Admin CRUD for the app_versions kill-switch table. Any change can move the
 // latest approved build, which the site prints — so each one refreshes it.
@@ -22,12 +23,16 @@ export async function GET() {
 // POST — create or upsert a version row.
 // Body: { version, buildNumber, status?, message? }
 export async function POST(req: NextRequest) {
+  // Same-origin JSON only (audit round 2, L2; lib/request-guard.ts).
+  const refused = refuseUnlessSameOriginJson(req);
+  if (refused) return refused;
   const session = await auth();
   if (!session?.user?.isAdmin) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   try {
-    const body = await req.json();
+    const body = await readJsonObject(req);
+    if (!body) return badJsonBody();
     const version = String(body.version || "").trim();
-    const buildNumber = parseInt(body.buildNumber);
+    const buildNumber = parseInt(String(body.buildNumber ?? ""), 10);
     if (!version || !Number.isFinite(buildNumber)) {
       return NextResponse.json({ error: "version (string) and buildNumber (int) are required" }, { status: 400 });
     }
@@ -47,10 +52,14 @@ export async function POST(req: NextRequest) {
 // PATCH — flip status / edit message on an existing row.
 // Body: { version, status, message? }
 export async function PATCH(req: NextRequest) {
+  // Same-origin JSON only (audit round 2, L2; lib/request-guard.ts).
+  const refused = refuseUnlessSameOriginJson(req);
+  if (refused) return refused;
   const session = await auth();
   if (!session?.user?.isAdmin) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   try {
-    const body = await req.json();
+    const body = await readJsonObject(req);
+    if (!body) return badJsonBody();
     const version = String(body.version || "").trim();
     const status = body.status;
     if (!version || (status !== "ok" && status !== "deprecated" && status !== "blocked")) {

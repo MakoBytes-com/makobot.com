@@ -8,7 +8,22 @@ function daysAgo(days: number): string {
 }
 
 let _sql: ReturnType<typeof postgres> | null = null;
+/**
+ * Thrown by getDb() on a Vercel preview deployment (audit round 2e). Standing
+ * rule: previews never touch the database, not even when a DATABASE_URL
+ * happens to be set for them. Callers that degrade on a database error (the
+ * home page's version, the knowledge text, the page counter) degrade on this
+ * too; nothing re-adds credentials.
+ */
+export class PreviewNoDatabaseError extends Error {
+  constructor() {
+    super("No database on Vercel preview deployments (VERCEL_ENV=preview): previews never touch the database.");
+    this.name = "PreviewNoDatabaseError";
+  }
+}
+
 export function getDb() {
+  if (process.env.VERCEL_ENV === "preview") throw new PreviewNoDatabaseError();
   if (_sql) return _sql;
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL not set");
@@ -110,7 +125,10 @@ export async function setupDatabase() {
 // to the users.google_id match, so every account's first sign-in method (the
 // two admins' Google subs included) keeps working without it.
 
-export type SignInProvider = "google" | "github";
+// "microsoft" (audit round 2c): Microsoft Entra ID, single-tenant on the
+// Mako Logics tenant, so only Mako Logics staff accounts can use it. Its
+// stable id is the token's "sub" (per app, never reused).
+export type SignInProvider = "google" | "github" | "microsoft";
 
 /**
  * FAIL SAFE (audit round 1c): user_identities is an addition, never a gate.
@@ -130,7 +148,15 @@ function identityTableFailed(action: string, err: unknown, then = "Falling back 
   console.error(`[auth] IDENTITY TABLE FAILED while ${action} (${e?.code ?? "no code"}: ${e?.message ?? String(err)}); ${hint}. ${then}`);
 }
 
-async function identityRecord(sql: ReturnType<typeof getDb>, provider: SignInProvider, accountId: string): Promise<{ userId: number; emailAtLink: string | null } | null> {
+/**
+ * The recorded identity, null when there is none, or "error" when the
+ * lookup failed and the answer is NOT known (audit round 2, L1). A missing
+ * table (42P01) is a real "none": nothing can be linked without it. Any
+ * other failure (a timeout, 42501) must never be read as "never seen", or a
+ * method linked as a second one would get a brand-new account of its own.
+ */
+type IdentityLookup = { userId: number; emailAtLink: string | null } | null | "error";
+async function identityRecord(sql: ReturnType<typeof getDb>, provider: SignInProvider, accountId: string): Promise<IdentityLookup> {
   try {
     const [row] = await sql`
       UPDATE user_identities SET last_seen_at = NOW()
@@ -138,14 +164,32 @@ async function identityRecord(sql: ReturnType<typeof getDb>, provider: SignInPro
       RETURNING user_id, email_at_link`;
     return row ? { userId: Number(row.user_id), emailAtLink: row.email_at_link ? String(row.email_at_link) : null } : null;
   } catch (err) {
-    identityTableFailed("looking up a sign-in", err);
-    return null;
+    const missing = (err as { code?: string })?.code === "42P01";
+    identityTableFailed("looking up a sign-in", err, missing ? undefined : "Only the users.google_id match is used; a new account is NOT made until the lookup works again.");
+    return missing ? null : "error";
   }
 }
 
 async function userIdForIdentity(sql: ReturnType<typeof getDb>, provider: SignInProvider, accountId: string): Promise<number | null> {
-  return (await identityRecord(sql, provider, accountId))?.userId ?? null;
+  const r = await identityRecord(sql, provider, accountId);
+  return r && r !== "error" ? r.userId : null;
 }
+
+/**
+ * The sign-in could not be resolved right now (the identity lookup failed)
+ * and it matched no account's first sign-in method: refused rather than
+ * given a new account (audit round 2, L1). lib/auth.ts sends the person back
+ * with "try again in a minute".
+ */
+export class SignInUnavailableError extends Error {
+  constructor() {
+    super("The sign-in could not be checked right now.");
+    this.name = "SignInUnavailableError";
+  }
+}
+
+/** Thrown inside the new-account transaction when the identity was linked elsewhere meanwhile; rolls the new account back. */
+class IdentityTakenMeanwhile extends Error {}
 
 async function linkIdentity(sql: ReturnType<typeof getDb>, provider: SignInProvider, accountId: string, userId: number, email: string | null, emailTrusted: boolean) {
   try {
@@ -162,7 +206,7 @@ async function linkIdentity(sql: ReturnType<typeof getDb>, provider: SignInProvi
 
 /** The users.google_id form of a provider identity (kept for the first-sign-in column). */
 export function legacyOauthId(provider: SignInProvider, accountId: string): string {
-  return provider === "github" ? `github-${accountId}` : accountId;
+  return provider === "google" ? accountId : `${provider}-${accountId}`;
 }
 
 /**
@@ -251,7 +295,8 @@ export async function findOrCreateUser(profile: {
   let row: FoundUser | null = null;
   let linkedBy: LinkedBy | null = null;
 
-  const identity = await identityRecord(sql, profile.provider, profile.accountId);
+  const lookup = await identityRecord(sql, profile.provider, profile.accountId);
+  const identity = lookup === "error" ? null : lookup;
   if (identity) {
     row = await first(sql`SELECT ${userCols} FROM users WHERE id = ${identity.userId}`);
     if (row) linkedBy = "identity";
@@ -299,6 +344,13 @@ export async function findOrCreateUser(profile: {
     return { ...(await refreshProfilePicture(sql, row, profile)), linked_by: linkedBy as LinkedBy };
   }
 
+  // The identity table could not be read: this may be a linked method whose
+  // account we cannot see right now. Refuse; never make a duplicate (L1).
+  if (lookup === "error") {
+    console.error(`[auth] REFUSED for now: a ${profile.provider} sign-in could not be checked against linked methods and is no account's first method; asked to try again.`);
+    throw new SignInUnavailableError();
+  }
+
   // Not linked to any account. An account that already has this email is
   // never joined by email: its owner links this method from Sign-in methods.
   const [holder] = email ? await sql`SELECT id FROM users WHERE LOWER(email) = LOWER(${email}) ORDER BY id LIMIT 1` : [];
@@ -322,15 +374,41 @@ export async function findOrCreateUser(profile: {
     const [taken] = await sql`SELECT 1 FROM users WHERE username = ${username}`;
     if (taken) continue;
     try {
-      const result = await sql`
-        INSERT INTO users (google_id, email, name, avatar_url, username, display_name, github_username)
-        VALUES (${legacyId}, ${accountEmail}, ${profile.name}, ${profile.avatar_url}, ${username}, ${profile.name}, ${profile.github_username || null})
-        RETURNING id, google_id, email, name, avatar_url, is_admin, created_at,
-                  username, display_name, bio, github_username, is_verified
-      `;
-      await linkIdentity(sql, profile.provider, profile.accountId, Number(result[0].id), email || null, emailTrusted);
+      // The account and its identity are made in ONE transaction, the
+      // identity with ON CONFLICT DO NOTHING (audit round 2, race): if the
+      // same identity was linked to another account a moment ago (or its own
+      // first sign-in in another tab won), the new account is rolled back
+      // and the sign-in goes to the account that holds the identity. The
+      // unique key on (provider, provider_account_id) decides; a link racing
+      // this waits on it and then sees "taken".
+      const result = (await sql.begin(async (tx) => {
+        const rows = await tx`
+          INSERT INTO users (google_id, email, name, avatar_url, username, display_name, github_username)
+          VALUES (${legacyId}, ${accountEmail}, ${profile.name}, ${profile.avatar_url}, ${username}, ${profile.name}, ${profile.github_username || null})
+          RETURNING id, google_id, email, name, avatar_url, is_admin, created_at,
+                    username, display_name, bio, github_username, is_verified
+        `;
+        const [{ present }] = await tx`SELECT to_regclass('user_identities') IS NOT NULL AS present`;
+        if (present) {
+          const mine = await tx`
+            INSERT INTO user_identities (provider, provider_account_id, user_id, email_at_link, email_trusted)
+            VALUES (${profile.provider}, ${profile.accountId}, ${Number(rows[0].id)}, ${email || null}, ${emailTrusted})
+            ON CONFLICT (provider, provider_account_id) DO NOTHING
+            RETURNING user_id`;
+          if (!mine.length) throw new IdentityTakenMeanwhile();
+        } else {
+          identityTableFailed("recording a new account's sign-in", { code: "42P01", message: "user_identities does not exist" }, "The account is made without it.");
+        }
+        return rows;
+      })) as unknown as UserRowLike[];
       return { ...(result[0] as unknown as UserRowLike), linked_by: "new" as LinkedBy };
     } catch (err) {
+      if (err instanceof IdentityTakenMeanwhile) {
+        const owner = await identityRecord(sql, profile.provider, profile.accountId);
+        const [again] = owner && owner !== "error" ? await sql`SELECT ${userCols} FROM users WHERE id = ${owner.userId}` : [];
+        if (again) return { ...(again as unknown as UserRowLike), linked_by: "identity" as LinkedBy };
+        throw new SignInUnavailableError();
+      }
       const e = err as { code?: string; constraint_name?: string };
       // Someone took the same username between the check and the insert: try another.
       if (e.code === "23505" && e.constraint_name === "users_username_key") continue;
@@ -362,9 +440,10 @@ export async function findOrCreateUser(profile: {
  * "github:<id>") is recorded in site_settings "owner_bindings". From then on
  * a sign-in is recognised as the owner's by that stable id (round 1f), not by
  * whatever email the provider reports that day, and only for the account the
- * identity is linked to. More identities are added only by the owner
- * themselves, signed in, through "Link Google / GitHub" (linkIdentityToUser);
- * a different identity with the owner's email is refused. An unproven email
+ * identity is linked to. No identity is ever added later, not even one the
+ * owner links in Sign-in methods (audit round 2, M3: a stolen session must
+ * not be able to make itself a permanent owner); a different identity with
+ * the owner's email is refused. An unproven email
  * NEVER creates the first binding,
  * even on an account that is already an admin (round 1e): such an account
  * keeps its admin flag (nothing here ever removes it), it just is not
@@ -377,16 +456,96 @@ type AnySql = ReturnType<typeof getDb>;
 type Tx = postgres.TransactionSql<AnySql extends postgres.Sql<infer T> ? T : never>;
 type OwnerBindings = Record<string, string[]>;
 
-/** Read owner_bindings inside a transaction that holds the owner-bindings lock. */
+/**
+ * owner_bindings (site_settings) holds, per OWNER_EMAILS address, the
+ * identities that count as that owner. Audit round 2b (ChatGPT HIGH): ONLY
+ * the identity that first bound the email (promoteOwnerIfBound's proven
+ * first sign-in, always the first key) counts, plus any identity an admin
+ * bound on purpose with `scripts/promote-admin.mjs <email> --bind
+ * <provider>:<id>`, which also records it in "owner_bindings_explicit".
+ * Before round 2 a method linked in Sign-in methods was appended here too;
+ * any such extra key is ignored on read, logged once, and removed from the
+ * stored row (an idempotent reconcile: the trimmed value written again is
+ * the same value). (Production check 2026-12-11: no owner_bindings row
+ * existed at all, so nothing was inherited.)
+ *
+ * "owner_bound_once" (audit round 2d, ChatGPT HIGH) is the permanent record
+ * of every owner email that has EVER had a binding, kept apart from the
+ * active list above. Unlinking an email's last bound identity empties its
+ * active list but never this record, so the email does not go back to "never
+ * bound": no identity can bind it automatically again, and a new owner
+ * identity for it can only come from `promote-admin.mjs --bind`. Every read
+ * of owner_bindings also adds any email it finds to this record (bindings
+ * made before round 2d), an idempotent write.
+ */
+const loggedTrimmedOwnerEmails = new Set<string>();
+
+async function readBoundOnce(tx: Tx): Promise<string[]> {
+  const [row] = await tx`SELECT value FROM site_settings WHERE key = 'owner_bound_once'`;
+  try {
+    const v = row ? JSON.parse(String(row.value)) : [];
+    if (Array.isArray(v)) return v.filter((e): e is string => typeof e === "string");
+  } catch {
+    /* unreadable: rebuilt from the active bindings on the next read */
+  }
+  return [];
+}
+
+/** Add emails to owner_bound_once (never removes any). */
+async function markBoundOnce(tx: Tx, emails: string[]): Promise<void> {
+  if (emails.length === 0) return;
+  const once = await readBoundOnce(tx);
+  const missing = [...new Set(emails.map((e) => e.trim().toLowerCase()))].filter((e) => e && !once.includes(e));
+  if (missing.length === 0) return;
+  await tx`INSERT INTO site_settings (key, value, updated_at) VALUES ('owner_bound_once', ${JSON.stringify([...once, ...missing])}, NOW())
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`;
+}
+
+async function readExplicitOwnerKeys(tx: Tx): Promise<OwnerBindings> {
+  const [row] = await tx`SELECT value FROM site_settings WHERE key = 'owner_bindings_explicit'`;
+  try {
+    const v = row ? JSON.parse(String(row.value)) : {};
+    if (v && typeof v === "object" && !Array.isArray(v)) return v as OwnerBindings;
+  } catch {
+    /* unreadable: no explicit extras */
+  }
+  return {};
+}
+
+/** Read owner_bindings inside a transaction that holds the owner-bindings lock (trimmed, see above). */
 async function readOwnerBindings(tx: Tx): Promise<OwnerBindings> {
   const [setting] = await tx`SELECT value FROM site_settings WHERE key = 'owner_bindings'`;
+  let raw: OwnerBindings = {};
   try {
     const v = setting ? JSON.parse(String(setting.value)) : {};
-    if (v && typeof v === "object" && !Array.isArray(v)) return v as OwnerBindings;
+    if (v && typeof v === "object" && !Array.isArray(v)) raw = v as OwnerBindings;
   } catch {
     /* unreadable: treated as no bindings, rewritten only by a proven sign-in */
   }
-  return {};
+  const explicit = await readExplicitOwnerKeys(tx);
+  const out: OwnerBindings = {};
+  let trimmed = false;
+  for (const [email, keys] of Object.entries(raw)) {
+    if (!Array.isArray(keys) || keys.length === 0) {
+      trimmed = true;
+      continue;
+    }
+    const allowed = Array.isArray(explicit[email]) ? explicit[email] : [];
+    const kept = keys.filter((k, i) => typeof k === "string" && (i === 0 || allowed.includes(k)) && keys.indexOf(k) === i);
+    if (kept.length !== keys.length) {
+      trimmed = true;
+      if (!loggedTrimmedOwnerEmails.has(email)) {
+        loggedTrimmedOwnerEmails.add(email);
+        console.error(`[auth] owner_bindings: ignored ${keys.length - kept.length} identity key(s) for an owner email that were neither its first binding nor bound by promote-admin.mjs --bind; removed from the stored list.`);
+      }
+    }
+    if (kept.length) out[email] = kept;
+  }
+  if (trimmed && setting) {
+    await tx`UPDATE site_settings SET value = ${JSON.stringify(out)}, updated_at = NOW() WHERE key = 'owner_bindings'`;
+  }
+  await markBoundOnce(tx, Object.keys(out));
+  return out;
 }
 
 async function saveOwnerBindings(tx: Tx, bindings: OwnerBindings, userId: number) {
@@ -429,11 +588,19 @@ export async function promoteOwnerIfBound(a: {
     }
 
     // 2. Not bound. Only an allowlisted email can start a binding, and only
-    //    once: an owner email that already has bindings takes new identities
-    //    only through Sign-in methods (linkIdentityToUser).
+    //    once: an owner email that already has bindings takes no new
+    //    identities, not even ones linked in Sign-in methods (audit round 2,
+    //    M3). A linked method still signs in to the account, with whatever
+    //    rights the account has; it just never promotes it.
     if (!a.ownerEmails.includes(providerEmail)) return "not-owner-email" as const;
     if (Array.isArray(bindings[providerEmail]) && bindings[providerEmail].length) {
-      console.error(`[auth] REFUSED owner promotion: ${key} is not an identity recorded for this owner email (user ${a.userId}).`);
+      console.error(`[auth] no owner promotion: ${key} is not an identity recorded for this owner email (user ${a.userId}); the admin flag is left as it is.`);
+      return "refused-other-identity" as const;
+    }
+    // Bound before, its bound identities since unlinked (round 2d): never
+    // re-opened for an automatic binding. promote-admin.mjs --bind only.
+    if ((await readBoundOnce(tx)).includes(providerEmail)) {
+      console.error(`[auth] no owner promotion: this owner email was bound before and its bound identity was unlinked; ${key} (user ${a.userId}) can only become an owner identity through scripts/promote-admin.mjs --bind. The admin flag is left as it is.`);
       return "refused-other-identity" as const;
     }
     // 3. The FIRST binding needs the provider's proof of the email, and the
@@ -445,6 +612,7 @@ export async function promoteOwnerIfBound(a: {
     if (String(user.email).toLowerCase() !== providerEmail) return "email-mismatch" as const;
     bindings[providerEmail] = [key];
     await saveOwnerBindings(tx, bindings, a.userId);
+    await markBoundOnce(tx, [providerEmail]);
     if (user.is_admin) return "bound" as const;
     await tx`UPDATE users SET is_admin = TRUE, session_version = session_version + 1 WHERE id = ${a.userId}`;
     return "promoted" as const;
@@ -574,9 +742,9 @@ async function methodsOf(q: AnySql | Tx, userId: number, legacyGoogleId: string 
   }));
   // The identity an account was created with, if the backfill never recorded it.
   const legacy = legacyGoogleId ?? "";
-  const m = /^github-([0-9]+)$/.exec(legacy) ?? (/^[0-9]+$/.test(legacy) ? [legacy, legacy] : null);
+  const m = /^github-([0-9]+)$/.exec(legacy) ?? /^microsoft-([0-9A-Za-z_-]{1,255})$/.exec(legacy) ?? (/^[0-9]+$/.test(legacy) ? [legacy, legacy] : null);
   if (m) {
-    const provider: SignInProvider = legacy.startsWith("github-") ? "github" : "google";
+    const provider: SignInProvider = legacy.startsWith("github-") ? "github" : legacy.startsWith("microsoft-") ? "microsoft" : "google";
     if (!out.some((x) => x.provider === provider && x.accountId === m[1])) out.unshift({ provider, accountId: m[1], email: null, linkedAt: null });
   }
   return out;
@@ -596,10 +764,15 @@ export type LinkOutcome = "linked" | "already" | "taken" | "no-account";
  * Attach a provider identity to `userId` (who proved it by being signed in
  * and completing that provider's sign-in with a valid link intent), whatever
  * the provider's email says. An identity that already belongs to ANOTHER
- * account is never moved: "taken". If the account is an owner account whose
- * owner_bindings already exist, the new identity is added to them, since the
- * signed-in owner just proved it. (It never creates the first binding: that
- * takes a provider-proven email, see promoteOwnerIfBound.)
+ * account is never moved: "taken".
+ *
+ * A linked identity NEVER joins owner_bindings (audit round 2, M3): a copied
+ * session cookie could otherwise link the attacker's own Google or GitHub to
+ * an owner account and be re-promoted to admin on every later sign-in, even
+ * after a demotion. The owner identities stay exactly what the first proven
+ * owner sign-in (promoteOwnerIfBound) and scripts/promote-admin.mjs set.
+ * Linking also needs a sign-in from the last 10 minutes and emails the
+ * account (app/api/account/sign-in-methods, lib/account-notice.ts).
  */
 export async function linkIdentityToUser(a: {
   userId: number;
@@ -607,14 +780,13 @@ export async function linkIdentityToUser(a: {
   accountId: string;
   email: string | null;
   emailTrusted: boolean;
-  ownerEmails: string[];
 }): Promise<LinkOutcome> {
   const sql = getDb();
-  await ensureSettingsTable();
-  const key = `${a.provider}:${a.accountId}`;
   return sql.begin(async (tx) => {
+    // Same lock as unlink and owner promotion: a link and an unlink of the
+    // same account are applied one after the other.
     await tx`SELECT pg_advisory_xact_lock(hashtext('makobot.owner-bindings'))`;
-    const [user] = await tx`SELECT id, email, google_id, is_admin FROM users WHERE id = ${a.userId} FOR UPDATE`;
+    const [user] = await tx`SELECT id FROM users WHERE id = ${a.userId} FOR UPDATE`;
     if (!user) return "no-account" as const;
     const [legacyOwner] = await tx`SELECT id FROM users WHERE google_id = ${legacyOauthId(a.provider, a.accountId)}`;
     if (legacyOwner && Number(legacyOwner.id) !== a.userId) return "taken" as const;
@@ -628,16 +800,6 @@ export async function linkIdentityToUser(a: {
       return owner && Number(owner.user_id) === a.userId ? ("already" as const) : ("taken" as const);
     }
     if (legacyOwner) return "already" as const; // was the account's first identity, now recorded
-    // An owner account is one whose identities are already in an owner
-    // binding (by stable id, not by email): the new identity joins it.
-    const mine = (await methodsOf(tx, a.userId, String(user.google_id))).map((m) => `${m.provider}:${m.accountId}`);
-    const bindings = await readOwnerBindings(tx);
-    const ownerEmail = Object.keys(bindings).find((e) => a.ownerEmails.includes(e) && Array.isArray(bindings[e]) && bindings[e].some((k) => k !== key && mine.includes(k)));
-    if (ownerEmail && !bindings[ownerEmail].includes(key)) {
-      bindings[ownerEmail] = [...bindings[ownerEmail], key];
-      await saveOwnerBindings(tx, bindings, a.userId);
-      console.error(`[auth] owner binding for user ${a.userId} now includes ${key} (linked while signed in).`);
-    }
     return "linked" as const;
   }) as Promise<LinkOutcome>;
 }
@@ -646,7 +808,8 @@ export type UnlinkOutcome = "unlinked" | "last" | "not-found";
 
 /**
  * Remove one sign-in method from `userId`, only while at least one other
- * remains. Also drops it from owner_bindings. If it was the identity the
+ * remains. Also drops it from owner_bindings (the email stays in
+ * owner_bound_once, so it is never open to an automatic binding again). If it was the identity the
  * account was created with, users.google_id is given a placeholder so the
  * old fallback lookup cannot find it either.
  */
@@ -765,11 +928,34 @@ export async function getUserCount() {
   return parseInt(rows[0].count as string);
 }
 
-/** Promote a user. Returns false when no such user exists. */
-export async function setUserAdmin(userId: number, isAdmin: true): Promise<boolean> {
+export type PromoteResult = "ok" | "missing" | "not-admin";
+
+/**
+ * Promote a user. Runs behind the same advisory lock as demoteAdmin and
+ * deleteUser, and re-checks that the person doing it is still an admin
+ * (audit round 2: a promotion racing a delete or a demotion is applied
+ * strictly before or after it, never in between).
+ */
+export async function setUserAdmin(userId: number, isAdmin: true, actorId: number): Promise<PromoteResult> {
   const sql = getDb();
-  // Any change to admin rights signs out the account's existing sessions (round 1g).
-  const rows = await sql`UPDATE users SET is_admin = ${isAdmin}, session_version = session_version + 1 WHERE id = ${userId} RETURNING id`;
+  return sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext('makobot.admin-membership'))`;
+    const [actor] = await tx`SELECT is_admin FROM users WHERE id = ${actorId}`;
+    if (!actor?.is_admin) return "not-admin" as const;
+    // Any change to admin rights signs out the account's existing sessions (round 1g).
+    const rows = await tx`UPDATE users SET is_admin = ${isAdmin}, session_version = session_version + 1 WHERE id = ${userId} RETURNING id`;
+    return rows.length > 0 ? ("ok" as const) : ("missing" as const);
+  }) as Promise<PromoteResult>;
+}
+
+/**
+ * "Sign out everywhere" (audit round 2, M3): every session of the account,
+ * on every device, fails its next re-check (lib/session-check.ts), because
+ * the version it carries is no longer the account's. Returns false when no
+ * such account exists.
+ */
+export async function bumpSessionVersion(userId: number): Promise<boolean> {
+  const rows = await getDb()`UPDATE users SET session_version = session_version + 1 WHERE id = ${userId} RETURNING id`;
   return rows.length > 0;
 }
 
@@ -823,10 +1009,26 @@ export async function demoteAdmin(targetId: number, actorId: number): Promise<De
  *  - support tickets are DELETED (by user and by email), and app update checks
  *    lose the licence key, IP and browser — the privacy page promises both.
  */
-export async function deleteUser(userId: number) {
+export type DeleteUserResult =
+  | { ok: true; email: string; keysRevoked: number; downloadsDetached: number }
+  | { ok: false; reason: "missing" | "admin" | "not-admin" | "self" };
+
+export async function deleteUser(userId: number, actorId: number): Promise<DeleteUserResult> {
+  if (userId === actorId) return { ok: false, reason: "self" };
   const sql = getDb();
 
   return sql.begin(async (tx) => {
+    // Admins are never deleted (demote first). Checked HERE, under the lock
+    // setUserAdmin and demoteAdmin take and with the row locked, not before
+    // the transaction (ChatGPT round 2, M3): a promotion that lands a moment
+    // earlier is seen, one that comes later waits and then finds no user.
+    await tx`SELECT pg_advisory_xact_lock(hashtext('makobot.admin-membership'))`;
+    const [actor] = await tx`SELECT is_admin FROM users WHERE id = ${actorId}`;
+    if (!actor?.is_admin) return { ok: false as const, reason: "not-admin" as const };
+    const [target] = await tx`SELECT id, email, is_admin FROM users WHERE id = ${userId} FOR UPDATE`;
+    if (!target) return { ok: false as const, reason: "missing" as const };
+    if (target.is_admin) return { ok: false as const, reason: "admin" as const };
+
     const before = await tx`
       SELECT
         (SELECT COUNT(*)::int FROM license_keys WHERE user_id = ${userId}) AS keys,
@@ -906,10 +1108,32 @@ export async function deleteUser(userId: number) {
     await tx`DELETE FROM users        WHERE id = ${userId}`;
 
     return {
+      ok: true as const,
+      email: String(target.email),
       keysRevoked: before[0].keys as number,
       downloadsDetached: before[0].downloads as number,
     };
-  });
+  }) as Promise<DeleteUserResult>;
+}
+
+/**
+ * Run a table's CREATE ... IF NOT EXISTS once per server instance, not on
+ * every request (audit round 2, L10): the DDL is cheap but still takes a
+ * catalog lock and a round trip each time, and some of these sat on paths
+ * every installed copy hits every 15 minutes. A failure is not remembered,
+ * so the next call tries again.
+ */
+function oncePerInstance(make: () => Promise<void>): () => Promise<void> {
+  let done: Promise<void> | null = null;
+  return () => {
+    if (!done) {
+      done = make().catch((err) => {
+        done = null;
+        throw err;
+      });
+    }
+    return done;
+  };
 }
 
 // ─── SITE SETTINGS ───
@@ -918,7 +1142,7 @@ export async function deleteUser(userId: number) {
 // var on the next deployment, so flipping downloads off would take minutes and
 // a build. This is read per-request straight from Postgres.
 
-export async function ensureSettingsTable() {
+export const ensureSettingsTable = oncePerInstance(async () => {
   const sql = getDb();
   await sql`
     CREATE TABLE IF NOT EXISTS site_settings (
@@ -928,13 +1152,21 @@ export async function ensureSettingsTable() {
       updated_by INTEGER
     )
   `;
-}
+});
 
 export async function getSetting(key: string): Promise<string | null> {
   const sql = getDb();
   await ensureSettingsTable();
   const rows = await sql`SELECT value FROM site_settings WHERE key = ${key} LIMIT 1`;
   return (rows[0]?.value as string) ?? null;
+}
+
+/** Several settings in one query; a key that is not set is absent from the result. */
+export async function getSettings(keys: string[]): Promise<Record<string, string>> {
+  const sql = getDb();
+  await ensureSettingsTable();
+  const rows = await sql`SELECT key, value FROM site_settings WHERE key = ANY(${sql.array(keys)})`;
+  return Object.fromEntries(rows.map((r) => [String(r.key), String(r.value)]));
 }
 
 export async function setSetting(key: string, value: string, userId?: number | null) {
@@ -954,7 +1186,7 @@ export async function setSetting(key: string, value: string, userId?: number | n
 // next release. Unqualified like every table here: the site's login keeps
 // search_path on schema "makobot" in the Mako Logics project.
 
-export async function ensureWaitlistTable() {
+export const ensureWaitlistTable = oncePerInstance(async () => {
   const sql = getDb();
   await sql`
     CREATE TABLE IF NOT EXISTS release_waitlist (
@@ -965,7 +1197,7 @@ export async function ensureWaitlistTable() {
       created_at TIMESTAMP DEFAULT NOW()
     )
   `;
-}
+});
 
 /** Adds an email to the waitlist. Returns false when it was already on it. */
 export async function joinWaitlist(email: string, source: string | null, ipPrefixValue: string | null): Promise<boolean> {
@@ -1319,7 +1551,7 @@ export async function getUniqueVisitors(days = 30) {
 // show a soft "please update" banner, or hard-block until the user updates.
 // Used to disable a bad build remotely without revoking signatures.
 
-export async function ensureAppVersionsTable() {
+export const ensureAppVersionsTable = oncePerInstance(async () => {
   const sql = getDb();
   await sql`
     CREATE TABLE IF NOT EXISTS app_versions (
@@ -1340,7 +1572,7 @@ export async function ensureAppVersionsTable() {
       END IF;
     END $$
   `;
-}
+});
 
 export async function getAppVersionStatus(version: string) {
   const sql = getDb();
@@ -1477,7 +1709,7 @@ export function ensureSupportTicketsTable(): Promise<void> {
   return supportTableReady;
 }
 
-export async function ensureUpdateEventsTable() {
+export const ensureUpdateEventsTable = oncePerInstance(async () => {
   const sql = getDb();
   await sql`
     CREATE TABLE IF NOT EXISTS update_events (
@@ -1492,7 +1724,7 @@ export async function ensureUpdateEventsTable() {
   `;
   await sql`CREATE INDEX IF NOT EXISTS idx_update_events_created_at ON update_events (created_at DESC)`;
   await sql`CREATE INDEX IF NOT EXISTS idx_update_events_license_key ON update_events (license_key)`;
-}
+});
 
 /**
  * A one-way fingerprint of a MAKO- licence key, stored instead of the key
