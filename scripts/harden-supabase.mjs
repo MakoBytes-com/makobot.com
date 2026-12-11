@@ -1,3 +1,12 @@
+// RETIRED (audit 2026-12-10). This one-shot ran once, before makobot.com's
+// tables moved into their own schema ("makobot") of a Supabase project that
+// other apps share. It works on schema "public", which is not ours any more:
+// run against that project it would change row-level security on other apps' tables. It refuses to run and is
+// kept only as a record of what was done; write a new, makobot-only script
+// instead of reviving it.
+console.error("harden-supabase.mjs is retired: it acts on schema public, which belongs to other apps. Nothing was done.");
+process.exit(1);
+
 // One-shot: enable RLS on all public tables (no policies, since app connects
 // as postgres superuser which bypasses RLS — denies anon/authenticated REST
 // access via PostgREST). Also dumps the live schema diff vs setupDatabase()

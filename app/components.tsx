@@ -179,7 +179,7 @@ export function FeatureCard({
     <div className="bg-[#f8f9fb] rounded-xl p-6 border border-[#dbdbdb] feature-card">
       <Glyph name={icon} className="w-7 h-7 text-[#0061aa] mb-3" />
       <h3 className="text-lg font-semibold text-[#333333] mb-2">{title}</h3>
-      <p className="text-sm text-[#777777] leading-relaxed">{description}</p>
+      <p className="text-sm text-[#5e5e5e] leading-relaxed">{description}</p>
     </div>
   );
 }
@@ -200,7 +200,7 @@ export function StepCard({
         {step}
       </div>
       <h3 className="text-lg font-semibold text-[#333333] mb-2">{title}</h3>
-      <p className="text-sm text-[#777777] leading-relaxed">{description}</p>
+      <p className="text-sm text-[#5e5e5e] leading-relaxed">{description}</p>
     </div>
   );
 }
@@ -210,7 +210,7 @@ export function StatCard({ value, label }: { value: string; label: string }) {
   return (
     <div className="text-center">
       <p className="text-3xl sm:text-4xl font-bold text-[#0061aa]">{value}</p>
-      <p className="text-sm text-[#777777] mt-1">{label}</p>
+      <p className="text-sm text-[#5e5e5e] mt-1">{label}</p>
     </div>
   );
 }
@@ -228,7 +228,7 @@ export function SectionHeading({
       <h2 className="text-3xl sm:text-4xl font-bold text-[#333333]">
         {title}
       </h2>
-      <p className="mt-3 text-lg text-[#777777]">{subtitle}</p>
+      <p className="mt-3 text-lg text-[#5e5e5e]">{subtitle}</p>
     </div>
   );
 }
@@ -239,6 +239,7 @@ export function Nav() {
   const { data: session } = useSession();
 
   return (
+    <>
     <nav className="fixed top-0 left-0 right-0 z-50 bg-[#ffffff]/90 backdrop-blur-md border-b border-[#dbdbdb]/50">
       <div className="max-w-6xl mx-auto flex items-center justify-between px-6 py-3">
         <Link href="/" className="flex items-center gap-3">
@@ -250,25 +251,25 @@ export function Nav() {
         <div className="hidden md:flex items-center gap-8">
           <Link
             href="/#how-it-works"
-            className="text-sm text-[#777777] hover:text-[#0061aa] transition-colors"
+            className="text-sm text-[#5e5e5e] hover:text-[#0061aa] transition-colors"
           >
             How It Works
           </Link>
           <Link
             href="/#features"
-            className="text-sm text-[#777777] hover:text-[#0061aa] transition-colors"
+            className="text-sm text-[#5e5e5e] hover:text-[#0061aa] transition-colors"
           >
             Features
           </Link>
           <Link
             href="/compare"
-            className="text-sm text-[#777777] hover:text-[#0061aa] transition-colors"
+            className="text-sm text-[#5e5e5e] hover:text-[#0061aa] transition-colors"
           >
             Compare
           </Link>
           <Link
             href="/contact"
-            className="text-sm text-[#777777] hover:text-[#0061aa] transition-colors"
+            className="text-sm text-[#5e5e5e] hover:text-[#0061aa] transition-colors"
           >
             Contact
           </Link>
@@ -276,12 +277,12 @@ export function Nav() {
             href="/#download"
             className="inline-flex items-center px-5 py-2 rounded-lg bg-[#0061aa] hover:bg-[#004d88] text-white text-sm font-semibold transition-colors"
           >
-            Get notified
+            Request an invitation
           </Link>
           {session?.user?.isAdmin && (
             <Link
               href="/admin"
-              className="text-sm text-[#777777] hover:text-[#0061aa] transition-colors"
+              className="text-sm text-[#5e5e5e] hover:text-[#0061aa] transition-colors"
             >
               Admin
             </Link>
@@ -290,7 +291,7 @@ export function Nav() {
             <button
               type="button"
               onClick={() => signOut({ callbackUrl: "/" })}
-              className="text-sm text-[#777777] hover:text-[#DC2626] transition-colors"
+              className="text-sm text-[#5e5e5e] hover:text-[#b91c1c] transition-colors"
               title="Sign out"
             >
               Sign Out
@@ -302,8 +303,9 @@ export function Nav() {
         <button
           type="button"
           onClick={() => setOpen(!open)}
-          className="md:hidden text-[#777777] hover:text-[#0061aa] p-2"
+          className="md:hidden text-[#5e5e5e] hover:text-[#0061aa] p-2"
           aria-label="Toggle menu"
+          aria-expanded={open}
         >
           <svg
             width="24"
@@ -348,7 +350,7 @@ export function Nav() {
           <Link
             href="/contact"
             onClick={() => setOpen(false)}
-            className="text-sm text-[#777777] hover:text-[#0061aa] transition-colors"
+            className="text-sm text-[#5e5e5e] hover:text-[#0061aa] transition-colors"
           >
             Contact
           </Link>
@@ -357,13 +359,13 @@ export function Nav() {
             onClick={() => setOpen(false)}
             className="inline-flex items-center justify-center px-5 py-2 rounded-lg bg-[#0061aa] text-white text-sm font-semibold"
           >
-            Get notified
+            Request an invitation
           </Link>
           {session?.user?.isAdmin && (
             <Link
               href="/admin"
               onClick={() => setOpen(false)}
-              className="text-sm text-[#777777]"
+              className="text-sm text-[#5e5e5e]"
             >
               Admin
             </Link>
@@ -372,7 +374,7 @@ export function Nav() {
             <button
               type="button"
               onClick={() => { setOpen(false); signOut({ callbackUrl: "/" }); }}
-              className="text-sm text-[#DC2626] text-left"
+              className="text-sm text-[#b91c1c] text-left"
             >
               Sign Out
             </button>
@@ -380,6 +382,10 @@ export function Nav() {
         </div>
       )}
     </nav>
+    {/* Where "Skip to main content" lands on pages that have this nav (app/skip-link.tsx):
+        just past it, so a keyboard user does not tab through the links again. */}
+    <div id="skip-target" tabIndex={-1} className="outline-none" />
+    </>
   );
 }
 
@@ -393,17 +399,17 @@ export function Footer() {
             <Logo size={32} />
             <div>
               <p className="text-sm font-extrabold tracking-tight gradient-text">MakoBot</p>
-              <p className="text-xs text-[#999999]">by <a href="https://makologics.com" target="_blank" rel="noopener" className="hover:text-[#555555] transition-colors">Mako Logics</a></p>
+              <p className="text-xs text-[#666666]">by <a href="https://makologics.com" target="_blank" rel="noopener" className="hover:text-[#555555] transition-colors">Mako Logics</a></p>
             </div>
           </div>
 
         </div>
 
         <div className="mt-8 pt-6 border-t border-[#dbdbdb]/30 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <p className="text-xs text-[#777777]">
+          <p className="text-xs text-[#5e5e5e]">
             &copy; {new Date().getFullYear()} Mako Logics. All rights reserved.
           </p>
-          <div className="flex gap-4 text-xs text-[#999999]">
+          <div className="flex gap-4 text-xs text-[#666666]">
             <Link href="/contact" className="hover:text-[#555555] transition-colors">Contact</Link>
             <Link href="/privacy" className="hover:text-[#555555] transition-colors">Privacy Policy</Link>
             <Link href="/terms" className="hover:text-[#555555] transition-colors">Terms of Service</Link>

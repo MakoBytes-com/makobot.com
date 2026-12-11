@@ -17,6 +17,7 @@ interface Reply {
   by: string;
   text: string;
   at: string;
+  emailed?: boolean;
 }
 
 interface Ticket {
@@ -49,6 +50,7 @@ export default function AdminSupportPage() {
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+  const [unalerted, setUnalerted] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -56,6 +58,7 @@ export default function AdminSupportPage() {
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error ?? "Could not load tickets.");
       setTickets(j.tickets || []);
+      setUnalerted(Number(j.unalerted) || 0);
       setLoadError("");
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : "Could not load tickets.");
@@ -77,16 +80,22 @@ export default function AdminSupportPage() {
     <div>
       <div className="flex items-baseline justify-between flex-wrap gap-3 mb-2">
         <h1 className="text-2xl font-bold text-[#333333]">Support</h1>
-        <p className="text-sm text-[#777777] tabular-nums">
+        <p className="text-sm text-[#5e5e5e] tabular-nums">
           {open.length} open, {rest.length} answered or closed
         </p>
       </div>
-      <p className="text-sm text-[#777777] mb-6 max-w-3xl leading-relaxed">
+      <p className="text-sm text-[#5e5e5e] mb-6 max-w-3xl leading-relaxed">
         Everything the help chat on the site could not answer lands here, with the chat that came before it. A reply goes to the visitor by email from
         support@makobot.com and stays on the ticket. New tickets also email you.
       </p>
 
-      {loading && <p className="text-[#777777]">Loading…</p>}
+      {loading && <p className="text-[#5e5e5e]">Loading…</p>}
+      {unalerted > 0 && (
+        <p role="status" className="text-sm text-[#8a4b00] bg-[#fffbeb] border border-[#f5d9a8] rounded-lg px-3 py-2 mb-4">
+          {unalerted === 1 ? "1 new ticket's alert email" : `${unalerted} new tickets' alert emails`} {unalerted === 1 ? "has" : "have"} not gone out yet. They are all listed below;
+          each alert is tried again (with a growing wait) when a ticket arrives, when this page opens, and once a day until it goes.
+        </p>
+      )}
       {loadError && (
         <p role="alert" className="text-sm text-[#a8232b] bg-[#fef2f2] border border-[#ffcaca] rounded-lg px-3 py-2 mb-4">
           {loadError}
@@ -114,8 +123,8 @@ export default function AdminSupportPage() {
 function Section({ title, empty, children }: { title: string; empty: string; children: React.ReactNode[] }) {
   return (
     <section className="bg-[#f8f9fb] border border-[#dbdbdb] rounded-xl p-5 mb-6">
-      <h2 className="text-xs font-extrabold uppercase tracking-[0.08em] text-[#777777] mb-3">{title}</h2>
-      {children.length === 0 ? <p className="text-sm text-[#777777]">{empty}</p> : children}
+      <h2 className="text-xs font-extrabold uppercase tracking-[0.08em] text-[#5e5e5e] mb-3">{title}</h2>
+      {children.length === 0 ? <p className="text-sm text-[#5e5e5e]">{empty}</p> : children}
     </section>
   );
 }
@@ -142,6 +151,8 @@ function TicketRow({ ticket, onChange }: { ticket: Ticket; onChange: () => Promi
       await onChange();
     } catch (err) {
       setMsg({ error: err instanceof Error ? err.message : "That did not work." });
+      // A reply whose email failed is still saved on the ticket: show it.
+      if (action === "reply") await onChange().catch(() => {});
     } finally {
       setBusy("");
     }
@@ -157,7 +168,7 @@ function TicketRow({ ticket, onChange }: { ticket: Ticket; onChange: () => Promi
       >
         <span className={`inline-block text-[11px] font-extrabold uppercase tracking-[0.06em] px-2.5 py-0.5 rounded-full border ${PILL[ticket.status]}`}>{ticket.status}</span>
         <b className="text-[15px] text-[#333333]">{ticket.subject}</b>
-        <span className="text-sm text-[#777777]">
+        <span className="text-sm text-[#5e5e5e]">
           {ticket.email}
           {ticket.name ? ` · ${ticket.name}` : ""} · {when(ticket.created_at)}
           {ticket.user_id ? " · signed in" : " · visitor"}
@@ -167,7 +178,7 @@ function TicketRow({ ticket, onChange }: { ticket: Ticket; onChange: () => Promi
       {open && (
         <div className="border-t border-[#e4ebf3] px-4 pb-4 pt-2 flex flex-col gap-3">
           <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-[#333333] mt-2">{ticket.message}</p>
-          {ticket.page && <p className="text-sm text-[#777777]">From {ticket.page}</p>}
+          {ticket.page && <p className="text-sm text-[#5e5e5e]">From {ticket.page}</p>}
 
           {ticket.transcript.length > 0 && (
             <details className="text-sm">
@@ -189,8 +200,9 @@ function TicketRow({ ticket, onChange }: { ticket: Ticket; onChange: () => Promi
 
           {ticket.replies.map((r, i) => (
             <div key={i} className="border-l-[3px] border-[#99c3e7] pl-3 py-1">
-              <span className="text-sm text-[#777777]">
+              <span className="text-sm text-[#5e5e5e]">
                 {r.by} · {when(r.at)}
+                {r.emailed === false && <b className="text-[#a8232b]"> · not emailed</b>}
               </span>
               <p className="whitespace-pre-wrap leading-relaxed text-[#333333] mt-1">{r.text}</p>
             </div>

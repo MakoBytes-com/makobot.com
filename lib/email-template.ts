@@ -7,8 +7,8 @@
 
 import { escapeHtml } from "./mail";
 
-const LOGO_URL = "https://makobot.com/images/email-logo-v1.png";
-const SITE = "https://makobot.com";
+const LOGO_URL = "https://www.makobot.com/images/email-logo-v1.png";
+const SITE = "https://www.makobot.com";
 
 export interface EmailBlock {
   /** A paragraph of body text. */
@@ -56,7 +56,7 @@ export function renderEmail(spec: EmailSpec): { html: string; text: string } {
       const rows = b.rows
         .map(
           (r) =>
-            `<tr><td style="padding:6px 12px 6px 0;font-size:12px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:#7a8aa0;white-space:nowrap;vertical-align:top;">${escapeHtml(r.label)}</td><td style="padding:6px 0;font-size:15px;line-height:1.5;color:#1d3554;vertical-align:top;">${escapeHtml(r.value)}</td></tr>`
+            `<tr><td style="padding:6px 12px 6px 0;font-size:12px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:#5f6f86;white-space:nowrap;vertical-align:top;">${escapeHtml(r.label)}</td><td style="padding:6px 0;font-size:15px;line-height:1.5;color:#1d3554;vertical-align:top;">${escapeHtml(r.value)}</td></tr>`
         )
         .join("");
       parts.push(`<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 18px;">${rows}</table>`);
@@ -70,7 +70,7 @@ export function renderEmail(spec: EmailSpec): { html: string; text: string } {
         })
         .join("");
       parts.push(
-        `<p style="margin:0 0 6px;font-size:12px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:#7a8aa0;">The chat before they asked for a person</p><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px;">${lines}</table>`
+        `<p style="margin:0 0 6px;font-size:12px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:#5f6f86;">The chat before they asked for a person</p><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px;">${lines}</table>`
       );
       plain.push("The chat before they asked for a person:", ...b.transcript.map((t) => `${t.role === "user" ? "Visitor" : "Assistant"}: ${t.text}`), "");
     }
@@ -102,13 +102,13 @@ export function renderEmail(spec: EmailSpec): { html: string; text: string } {
     </tr></table>
   </td></tr>
   <tr><td style="background:#ffffff;border:1px solid #cfd9e5;border-top:0;border-bottom:0;padding:28px 28px 8px;">
-    ${spec.kicker ? `<p style="margin:0 0 6px;font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#7a8aa0;">${escapeHtml(spec.kicker)}</p>` : ""}
+    ${spec.kicker ? `<p style="margin:0 0 6px;font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#5f6f86;">${escapeHtml(spec.kicker)}</p>` : ""}
     <h1 style="margin:0 0 18px;font-size:22px;line-height:1.3;font-weight:800;color:#002643;">${escapeHtml(spec.title)}</h1>
     ${parts.join("\n")}
     ${spec.outro ? `<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#3d5273;">${escapeHtml(spec.outro)}</p>` : ""}
   </td></tr>
   <tr><td style="background:#ffffff;border:1px solid #cfd9e5;border-top:1px solid #e4ebf3;border-radius:0 0 12px 12px;padding:16px 28px 20px;">
-    <p style="margin:0;font-size:12.5px;line-height:1.6;color:#7a8aa0;">Mako Logics LLC &middot; Montgomery, Texas<br>
+    <p style="margin:0;font-size:12.5px;line-height:1.6;color:#5f6f86;">Mako Logics LLC &middot; Montgomery, Texas<br>
     <a href="mailto:support@makobot.com" style="color:#0061aa;text-decoration:none;">support@makobot.com</a> &middot; <a href="${SITE}" style="color:#0061aa;text-decoration:none;">makobot.com</a></p>
   </td></tr>
 </table>

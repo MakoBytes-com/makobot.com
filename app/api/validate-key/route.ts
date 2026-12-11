@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getKeyByString, trackEvent } from "@/lib/db";
+import { ipOf } from "@/lib/ratelimit";
 
 // License validation for the MakoBot desktop app (Build 319+).
 //
@@ -41,7 +42,7 @@ function rateLimited(ip: string): boolean {
 
 export async function POST(req: NextRequest) {
   try {
-    const ip = (req.headers.get("x-forwarded-for")?.split(",")[0] || req.headers.get("x-real-ip") || "unknown").slice(0, 100);
+    const ip = ipOf(req) ?? "unknown";
     if (rateLimited(ip)) return NextResponse.json({ ok: false }, { status: 429 });
 
     const body = await req.json().catch(() => ({}));

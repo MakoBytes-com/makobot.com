@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
-import { ensureAppVersionsTable, upsertAppVersion } from "@/lib/db";
+import { ensureAppVersionsTable, registerAppVersion } from "@/lib/db";
 
 // One-shot backfill of Builds 88-103 into the kill-switch registry.
-// Idempotent — re-run safely; uses INSERT ... ON CONFLICT DO UPDATE.
+// Idempotent: re-run safely. A version already in the registry keeps the
+// status and message it has (registerAppVersion), so re-running this can
+// never silently lift a block set since.
 // Hit this once after deploying Build 103 to seed the table.
 
 const BUILDS = [
@@ -35,8 +37,8 @@ export async function POST() {
   for (const b of BUILDS) {
     const version = `2.0.0.${b.build}`;
     const message = b.status === "deprecated" ? "Please update — Build 103 is current." : null;
-    await upsertAppVersion({ version, buildNumber: b.build, status: b.status, message });
-    results.push({ version, build: b.build, status: b.status });
+    const status = await registerAppVersion(version, b.build, { status: b.status, message });
+    results.push({ version, build: b.build, status });
   }
 
   return NextResponse.json({ ok: true, count: results.length, results });

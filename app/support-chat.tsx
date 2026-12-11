@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
+import { useSession } from "next-auth/react";
 import Turnstile from "./turnstile";
 
 /**
@@ -9,6 +10,14 @@ import Turnstile from "./turnstile";
  * "Talk to a person" form when the assistant cannot help or the visitor
  * asks. The transcript stays in this browser until it goes with a ticket.
  * Ported from handpenned.com on 2026-09-06.
+ *
+ * Every answer is a paid model call, so the first question carries a
+ * Turnstile check; the server answers with a signed two-hour chat pass that
+ * later questions send instead (lib/chat-guard.ts). If the pass lapses the
+ * server says needCheck and the check appears again. If the check itself
+ * cannot be done (Cloudflare unreachable, or the site not configured), the
+ * server issues no pass and says verificationUnavailable; the panel then
+ * points to support@makobot.com instead of answering.
  */
 
 interface Turn {
@@ -18,11 +27,13 @@ interface Turn {
 
 const OPENER: Turn = {
   role: "assistant",
-  text: "Hi. Ask me anything about MakoBot: getting the free key, installing it, connecting your email, how memory works. If I can't answer, I'll pass you to a person.",
+  text: "Reach out with any questions regarding MakoBot. You might want to know about requesting an invitation, the installation process, your specific key, linking an email address, or how memory functions. If I cannot provide the answer you need, I'll connect you with a real person.",
 };
 
 export default function SupportChat() {
   const path = usePathname();
+  const { data: session } = useSession();
+  const signedInEmail = session?.user?.email ?? "";
   const [open, setOpen] = useState(false);
   const [turns, setTurns] = useState<Turn[]>([OPENER]);
   const [text, setText] = useState("");
@@ -32,6 +43,12 @@ export default function SupportChat() {
   const [message, setMessage] = useState("");
   const [sent, setSent] = useState(false);
   const [error, setError] = useState("");
+  const [pass, setPass] = useState<string | null>(null);
+  // Bumped to give a fresh Turnstile widget: a token is single-use, so a
+  // failed send must never retry with the one it already spent.
+  const [chatCheck, setChatCheck] = useState(0);
+  const [ticketCheck, setTicketCheck] = useState(0);
+  const [checkDown, setCheckDown] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const bubbleRef = useRef<HTMLButtonElement>(null);
@@ -76,23 +93,42 @@ export default function SupportChat() {
     }
   };
 
-  async function send(e: React.FormEvent) {
+  async function send(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const t = text.trim();
     if (!t || busy) return;
+    const turnstileToken = pass ? null : new FormData(e.currentTarget).get("cf-turnstile-response");
     const next = [...turns, { role: "user" as const, text: t }];
     setTurns(next);
     setText("");
     setBusy(true);
     setError("");
+    setCheckDown(false);
     try {
       const res = await fetch("/api/support/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ turns: next.filter((x) => x !== OPENER) }),
+        body: JSON.stringify({ turns: next.filter((x) => x !== OPENER), pass, turnstileToken }),
       });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(j.error ?? "That did not work.");
+      if (!res.ok) {
+        if (j.verificationUnavailable) {
+          setTurns(turns);
+          setText(t);
+          setPass(null);
+          setCheckDown(true);
+          return;
+        }
+        if (j.needCheck) {
+          // Put the question back so the visitor can send it again after the check.
+          setTurns(turns);
+          setText(t);
+          setPass(null);
+          setChatCheck((n) => n + 1);
+        }
+        throw new Error(j.error ?? "That did not work.");
+      }
+      if (typeof j.pass === "string") setPass(j.pass);
       setTurns((cur) => [...cur, { role: "assistant", text: j.answer }]);
       if (j.escalate) {
         setHandoff(true);
@@ -115,17 +151,28 @@ export default function SupportChat() {
       const res = await fetch("/api/support/ticket", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, message, page: path, transcript: turns.filter((x) => x !== OPENER), turnstileToken }),
+        body: JSON.stringify({ email: signedInEmail || email, message, page: path, transcript: turns.filter((x) => x !== OPENER), turnstileToken }),
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error ?? "That did not send.");
       setSent(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "That did not send.");
+      setTicketCheck((n) => n + 1);
     } finally {
       setBusy(false);
     }
   }
+
+  const checkDownBox = checkDown ? (
+    <p role="alert" className="mx-3.5 my-0 text-sm text-[#7a4b00] bg-[#fff8e6] border border-[#f3d48a] rounded-lg px-3 py-2">
+      Verification is unavailable right now, so the assistant can&apos;t answer. Email{" "}
+      <a href="mailto:support@makobot.com" className="font-semibold text-[#0061aa] underline underline-offset-2">
+        support@makobot.com
+      </a>{" "}
+      and a person will reply.
+    </p>
+  ) : null;
 
   const errorBox = error ? (
     <p role="alert" className="mx-3.5 my-0 text-sm text-[#a8232b] bg-[#fef2f2] border border-[#ffcaca] rounded-lg px-3 py-2">
@@ -153,7 +200,14 @@ export default function SupportChat() {
 
           {!handoff ? (
             <>
-              <div ref={listRef} className="flex-1 min-h-[160px] overflow-y-auto p-3.5 flex flex-col gap-2 styled-scrollbar">
+              {/* role="log" announces each new answer to screen readers as it arrives. */}
+              <div
+                ref={listRef}
+                role="log"
+                aria-live="polite"
+                aria-label="Conversation"
+                className="flex-1 min-h-[160px] overflow-y-auto p-3.5 flex flex-col gap-2 styled-scrollbar"
+              >
                 {turns.map((t, i) => (
                   <p
                     key={i}
@@ -165,13 +219,19 @@ export default function SupportChat() {
                   </p>
                 ))}
                 {busy && (
-                  <p className="m-0 self-start px-3 py-2 rounded-xl rounded-bl-[4px] bg-[#f1f5f9] text-sm text-[#7a8aa0]" aria-live="polite">
+                  <p className="m-0 self-start px-3 py-2 rounded-xl rounded-bl-[4px] bg-[#f1f5f9] text-sm text-[#5f6f86]">
                     Thinking…
                   </p>
                 )}
               </div>
+              {checkDownBox}
               {errorBox}
-              <form onSubmit={send} className="flex gap-2 px-3.5 pt-2.5 pb-1.5 border-t border-[#e4ebf3]">
+              <form onSubmit={send} className="flex flex-wrap gap-2 px-3.5 pt-2.5 pb-1.5 border-t border-[#e4ebf3]">
+                {!pass && (
+                  <div className="basis-full">
+                    <Turnstile key={chatCheck} action="support-chat-ask" />
+                  </div>
+                )}
                 <input
                   value={text}
                   onChange={(e) => setText(e.target.value)}
@@ -198,26 +258,39 @@ export default function SupportChat() {
             </>
           ) : sent ? (
             <div className="p-3.5">
-              <p className="m-0 px-4 py-3 border border-[#a7d8b4] border-l-4 border-l-[#2f855a] rounded-lg bg-[#f0f9f3] text-[#1c4532] text-[14.5px] leading-relaxed">
-                Sent. A person will reply to {email} soon, usually the same day. Your chat so far went with it, so you will not have to repeat yourself.
+              <p role="status" className="m-0 px-4 py-3 border border-[#a7d8b4] border-l-4 border-l-[#2f855a] rounded-lg bg-[#f0f9f3] text-[#1c4532] text-[14.5px] leading-relaxed">
+                Sent. A person will reply to {signedInEmail || email} soon, usually the same day. Your chat so far went with it, so you will not have to repeat yourself.
               </p>
             </div>
           ) : (
             <form onSubmit={sendTicket} className="p-3.5 flex flex-col gap-2.5 overflow-y-auto">
-              <p className="m-0 text-sm text-[#7a8aa0] leading-relaxed">A person will answer by email. Your chat so far goes with the message.</p>
+              <p className="m-0 text-sm text-[#5f6f86] leading-relaxed">A person will answer by email. Your chat so far goes with the message.</p>
               <div className="flex flex-col gap-1">
                 <label htmlFor="support-email" className="text-sm font-semibold text-[#3d5273]">
                   Your email
                 </label>
-                <input
-                  id="support-email"
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  autoComplete="email"
-                  required
-                  className="text-[15px] px-3 py-2.5 border border-[#cfd9e5] rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3a94d6]"
-                />
+                {/* Signed in: the reply goes to the account's address (the server
+                    uses it whatever is typed), so show that rather than a box
+                    whose contents would be ignored. */}
+                {signedInEmail ? (
+                  <input
+                    id="support-email"
+                    value={signedInEmail}
+                    readOnly
+                    aria-readonly="true"
+                    className="text-[15px] px-3 py-2.5 border border-[#cfd9e5] rounded-lg bg-[#f8f9fb] text-[#555555]"
+                  />
+                ) : (
+                  <input
+                    id="support-email"
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    autoComplete="email"
+                    required
+                    className="text-[15px] px-3 py-2.5 border border-[#cfd9e5] rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3a94d6]"
+                  />
+                )}
               </div>
               <div className="flex flex-col gap-1">
                 <label htmlFor="support-msg" className="text-sm font-semibold text-[#3d5273]">
@@ -233,7 +306,7 @@ export default function SupportChat() {
                   className="text-[15px] px-3 py-2.5 border border-[#cfd9e5] rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3a94d6]"
                 />
               </div>
-              <Turnstile action="support-chat" />
+              {!signedInEmail && <Turnstile key={ticketCheck} action="support-chat" />}
               {error && (
                 <p role="alert" className="m-0 text-sm text-[#a8232b] bg-[#fef2f2] border border-[#ffcaca] rounded-lg px-3 py-2">
                   {error}
@@ -242,7 +315,7 @@ export default function SupportChat() {
               <div className="flex flex-wrap items-center gap-3 mt-1">
                 <button
                   type="submit"
-                  disabled={busy || !email || message.trim().length < 5}
+                  disabled={busy || !(signedInEmail || email) || message.trim().length < 5}
                   className="px-4 py-2.5 rounded-lg bg-[#0061aa] hover:bg-[#004d88] text-white text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-[#0061aa]"
                 >
                   {busy ? "Sending…" : "Send to a person"}

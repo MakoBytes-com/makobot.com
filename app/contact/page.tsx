@@ -28,27 +28,27 @@ export default function ContactPage() {
 
           <aside className="text-sm text-[#555555] leading-relaxed space-y-6">
             <div>
-              <h2 className="text-xs font-extrabold uppercase tracking-[0.08em] text-[#777777] mb-2">Email</h2>
+              <h2 className="text-xs font-extrabold uppercase tracking-[0.08em] text-[#5e5e5e] mb-2">Email</h2>
               <a href="mailto:support@makobot.com" className="text-[#0061aa] hover:text-[#004d88] font-medium">
                 support@makobot.com
               </a>
             </div>
             <div>
-              <h2 className="text-xs font-extrabold uppercase tracking-[0.08em] text-[#777777] mb-2">Quick answers</h2>
+              <h2 className="text-xs font-extrabold uppercase tracking-[0.08em] text-[#5e5e5e] mb-2">Quick answers</h2>
               <p>
-                The Help bubble in the corner of every page answers most questions about the free key, installing, and connecting mail right away. If it
-                cannot, it passes you to a person from there.
+                You can find answers to questions about invitations, installation, or connecting mail by using the Help button in the corner of every
+                page. It handles most inquiries immediately. If it cannot, it passes you to a person from there.
               </p>
             </div>
             <div>
-              <h2 className="text-xs font-extrabold uppercase tracking-[0.08em] text-[#777777] mb-2">Where the log is</h2>
+              <h2 className="text-xs font-extrabold uppercase tracking-[0.08em] text-[#5e5e5e] mb-2">Where the log is</h2>
               <p>
                 Paste <code className="text-[13px] bg-[#f1f5f9] px-1.5 py-0.5 rounded">%APPDATA%\MakoBot</code> into the File Explorer address bar. The file is
                 makobot-shell.log.
               </p>
             </div>
             <div>
-              <h2 className="text-xs font-extrabold uppercase tracking-[0.08em] text-[#777777] mb-2">Company</h2>
+              <h2 className="text-xs font-extrabold uppercase tracking-[0.08em] text-[#5e5e5e] mb-2">Company</h2>
               <p>
                 Mako Logics LLC
                 <br />
@@ -59,7 +59,7 @@ export default function ContactPage() {
         </div>
 
         <div className="mt-12 pt-6 border-t border-[#dbdbdb]/30">
-          <Link href="/" className="text-sm text-[#999999] hover:text-[#777777]">
+          <Link href="/" className="text-sm text-[#666666] hover:text-[#5e5e5e]">
             &larr; Back to makobot.com
           </Link>
         </div>

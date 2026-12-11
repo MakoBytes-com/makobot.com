@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ensureAppVersionsTable, upsertAppVersion } from "@/lib/db";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { ensureAppVersionsTable, registerAppVersion } from "@/lib/db";
 
 // Secret-gated version registration for the publish pipeline.
 //
@@ -12,11 +13,22 @@ import { ensureAppVersionsTable, upsertAppVersion } from "@/lib/db";
 // Auth: a dedicated VERSION_REGISTER_KEY secret via the x-register-key
 // header — a script can't hold a NextAuth admin session, so the
 // session-gated /api/admin/versions POST isn't reachable from the pipeline.
-// Registering a build only ever marks it "ok"; deprecating or blocking a
-// build stays a deliberate human action in the admin UI.
+// Registering adds a NEW build as "ok" and never changes the status of one
+// it already has (lib/db.ts registerAppVersion): deprecating, blocking and
+// unblocking stay deliberate human actions in the admin UI, so a retried or
+// repeated publish can never silently lift a block (audit 2026-12-10).
+
+function sameSecret(given: string | null, want: string): boolean {
+  // Compare fixed-length digests in constant time, so neither the length nor
+  // the first wrong character leaks through the response time.
+  const a = createHash("sha256").update(given ?? "").digest();
+  const b = createHash("sha256").update(want).digest();
+  return timingSafeEqual(a, b);
+}
+
 export async function POST(req: NextRequest) {
-  const key = req.headers.get("x-register-key");
-  if (!process.env.VERSION_REGISTER_KEY || key !== process.env.VERSION_REGISTER_KEY) {
+  const want = process.env.VERSION_REGISTER_KEY;
+  if (!want || !sameSecret(req.headers.get("x-register-key"), want)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -31,13 +43,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (version.length > 50) return NextResponse.json({ error: "version is too long" }, { status: 400 });
     await ensureAppVersionsTable();
-    await upsertAppVersion({ version, buildNumber, status: "ok", message: null });
+    const status = await registerAppVersion(version, buildNumber);
     // Deliberately NOT refreshing the public build number here: this route is
     // called by PRIVATE publishes too, and the public site shows only builds
     // approved at /admin/invites (lib/build.ts).
-    return NextResponse.json({ ok: true, version, buildNumber });
+    // status tells the pipeline when it re-registered a build that is blocked or deprecated.
+    return NextResponse.json({ ok: true, version, buildNumber, status });
   } catch (err) {
-    return NextResponse.json({ error: String(err) }, { status: 500 });
+    console.error("[versions/register] failed:", err);
+    return NextResponse.json({ error: "Registration failed on the server." }, { status: 500 });
   }
 }

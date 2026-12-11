@@ -1,12 +1,19 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { auth } from "@/lib/auth";
 import { rateLimit, clientKey, rateLimitHeaders, ipOf, ipPrefix } from "@/lib/ratelimit";
-import { createTicket, type ChatTurn } from "@/lib/support";
+import { createTicket, processTicketAlerts, sendLegacyTicketAlert, type ChatTurn } from "@/lib/support";
 import { verifyTurnstile } from "@/lib/turnstile";
 
-/** A visitor or a signed-in user asks for a person. Makes a ticket and emails the owner. */
+/**
+ * A visitor or a signed-in user asks for a person. Saves the ticket and
+ * answers straight away; the owner's alert email goes after the response
+ * (`after`), with failures retried per ticket (lib/support.ts
+ * processTicketAlerts), so mail trouble never delays or fails the visitor.
+ */
 
 export const runtime = "nodejs";
+// Room for the after-response alert batch (3 emails, 20-second budget).
+export const maxDuration = 60;
 
 const LIMIT = 5;
 const WINDOW_MS = 60 * 60_000;
@@ -28,7 +35,7 @@ export async function POST(request: Request) {
 
   const session = await auth().catch(() => null);
   const sessionEmail = session?.user?.email?.trim().toLowerCase() || null;
-  const sessionUserId = session?.user?.id != null ? Number(session.user.id) : null;
+  const sessionUserId = Number(session?.user?.id) > 0 ? Number(session?.user?.id) : null;
 
   const email = (sessionEmail ?? (typeof body.email === "string" ? body.email : "")).trim().toLowerCase();
   const name = session?.user?.name ?? (typeof body.name === "string" ? body.name.trim().slice(0, 80) || null : null);
@@ -56,7 +63,7 @@ export async function POST(request: Request) {
 
   try {
     const t = await createTicket({
-      userId: Number.isFinite(sessionUserId) ? sessionUserId : null,
+      userId: sessionUserId,
       email,
       name,
       subject,
@@ -64,6 +71,17 @@ export async function POST(request: Request) {
       transcript,
       page,
       ipPrefix: ipPrefix(ipOf(request)),
+    });
+    after(async () => {
+      try {
+        if (t.legacyAlert) await sendLegacyTicketAlert(t);
+        else {
+          const r = await processTicketAlerts({ firstId: t.id, max: 3, budgetMs: 20_000 });
+          if (!r.processed) console.error("[support-ticket] ticket saved, but its alert could not be processed now; the cron and Admin > Support will retry:", r.error);
+        }
+      } catch (err) {
+        console.error("[support-ticket] after-response alert failed:", err);
+      }
     });
     return NextResponse.json({ ok: true, id: t.id });
   } catch (err) {

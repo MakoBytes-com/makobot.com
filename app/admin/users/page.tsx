@@ -34,15 +34,26 @@ export default function AdminUsersPage() {
       .finally(() => setLoading(false));
   }, []);
 
+  // The row changes only once the server has accepted the change: a refused
+  // or failed request must never show access removed while it is still there.
   async function toggleAdmin(userId: number, currentState: boolean) {
-    await fetch("/api/admin/users", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId, isAdmin: !currentState }),
-    });
-    setUsers((prev) =>
-      prev.map((u) => (u.id === userId ? { ...u, is_admin: !u.is_admin } : u))
-    );
+    setError("");
+    setNotice("");
+    try {
+      const res = await fetch("/api/admin/users", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId, isAdmin: !currentState }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || `Could not change admin access (HTTP ${res.status}). Nothing was changed.`);
+        return;
+      }
+      setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, is_admin: data.isAdmin === true } : u)));
+    } catch (e) {
+      setError((e as Error).message || "Could not change admin access. Nothing was changed.");
+    }
   }
 
   function openDelete(user: User) {
@@ -92,7 +103,7 @@ export default function AdminUsersPage() {
     <div>
       <div className="flex items-center justify-between mb-6">
         <h1 className="text-2xl font-bold">Users</h1>
-        <span className="text-sm text-[#777777]">{users.length} total</span>
+        <span className="text-sm text-[#5e5e5e]">{users.length} total</span>
       </div>
 
       {notice && (
@@ -108,18 +119,24 @@ export default function AdminUsersPage() {
           placeholder="Search by name or email..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          className="w-full max-w-md bg-[#f8f9fb] border border-[#dbdbdb] rounded-lg px-4 py-3 text-sm text-[#333333] placeholder-[#999999] focus:outline-none focus:border-[#0061aa]"
+          className="w-full max-w-md bg-[#f8f9fb] border border-[#dbdbdb] rounded-lg px-4 py-3 text-sm text-[#333333] placeholder-[#666666] focus:outline-none focus:border-[#0061aa]"
         />
       </div>
 
+      {error && !confirming && (
+        <div role="alert" className="mb-6 rounded-lg border border-[#ffcaca] bg-[#fef2f2] px-4 py-3 text-sm text-[#a8232b]">
+          {error}
+        </div>
+      )}
+
       {loading ? (
-        <p className="text-[#777777]">Loading users...</p>
+        <p className="text-[#5e5e5e]">Loading users...</p>
       ) : (
         <div className="bg-[#f8f9fb] rounded-xl border border-[#dbdbdb] overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="bg-[#ffffff] text-[#777777] text-xs uppercase tracking-wider">
+                <tr className="bg-[#ffffff] text-[#5e5e5e] text-xs uppercase tracking-wider">
                   <th className="text-left px-4 py-3 font-medium">User</th>
                   <th className="text-left px-4 py-3 font-medium">Email</th>
                   <th className="text-center px-4 py-3 font-medium">Keys</th>
@@ -151,19 +168,19 @@ export default function AdminUsersPage() {
                         className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
                           user.is_admin
                             ? "bg-[#0061aa]/20 text-[#0061aa] hover:bg-[#0061aa]/30"
-                            : "bg-[#dbdbdb] text-[#999999] hover:bg-[#777777]"
+                            : "bg-[#e9e9e9] text-[#555555] hover:bg-[#d4d4d4] hover:text-[#333333]"
                         }`}
                       >
                         {user.is_admin ? "Admin" : "User"}
                       </button>
                     </td>
-                    <td className="px-4 py-3 text-[#999999]">
+                    <td className="px-4 py-3 text-[#666666]">
                       {new Date(user.created_at).toLocaleDateString()}
                     </td>
                     <td className="px-4 py-3 text-center">
                       {user.is_admin ? (
                         <span
-                          className="text-xs text-[#999999]"
+                          className="text-xs text-[#666666]"
                           title="Admins are protected. Switch them to User first, then delete."
                         >
                           protected
@@ -181,7 +198,7 @@ export default function AdminUsersPage() {
                 ))}
                 {filtered.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="px-4 py-8 text-center text-[#999999]">
+                    <td colSpan={7} className="px-4 py-8 text-center text-[#666666]">
                       {search ? "No users match your search" : "No users yet"}
                     </td>
                   </tr>
@@ -238,7 +255,7 @@ export default function AdminUsersPage() {
               <button
                 onClick={() => setConfirming(null)}
                 disabled={deleting}
-                className="px-5 py-2.5 rounded-lg border border-[#dbdbdb] text-[#555555] font-medium hover:border-[#777777] transition-colors disabled:opacity-50"
+                className="px-5 py-2.5 rounded-lg border border-[#dbdbdb] text-[#555555] font-medium hover:border-[#5e5e5e] transition-colors disabled:opacity-50"
               >
                 Cancel
               </button>

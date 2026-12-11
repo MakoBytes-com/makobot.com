@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "test:signing": "node --conditions=react-server --test tests/app-status-signing.test.mts",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",

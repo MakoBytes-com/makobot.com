@@ -60,7 +60,7 @@ export default function AdminServicesPage() {
   return (
     <div>
       <h1 className="text-2xl font-bold text-[#333333] mb-2">Services & Vendors</h1>
-      <p className="text-[#777777] mb-8">All third-party services used by makobot.com with direct links to their dashboards.</p>
+      <p className="text-[#5e5e5e] mb-8">All third-party services used by makobot.com with direct links to their dashboards.</p>
 
       <div className="space-y-4">
         {services.map((s) => (
@@ -81,13 +81,13 @@ export default function AdminServicesPage() {
                     {s.category}
                   </span>
                 </div>
-                <p className="text-sm text-[#777777] leading-relaxed">
+                <p className="text-sm text-[#5e5e5e] leading-relaxed">
                   {s.description}
                   {s.showsBuild ? ` Current release: Build ${build}.` : ""}
                 </p>
-                <p className="text-xs text-[#999999] mt-2 group-hover:text-[#0061aa] transition-colors">{s.url}</p>
+                <p className="text-xs text-[#666666] mt-2 group-hover:text-[#0061aa] transition-colors">{s.url}</p>
               </div>
-              <svg className="w-5 h-5 text-[#999999] group-hover:text-[#0061aa] transition-colors shrink-0 mt-1" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+              <svg className="w-5 h-5 text-[#666666] group-hover:text-[#0061aa] transition-colors shrink-0 mt-1" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
                 <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
                 <polyline points="15 3 21 3 21 9" />
                 <line x1="10" y1="14" x2="21" y2="3" />

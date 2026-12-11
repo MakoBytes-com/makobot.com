@@ -1,33 +1,46 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ensureUpdateEventsTable, recordUpdateEvent } from "@/lib/db";
+import { ensureUpdateEventsTable, recordUpdateEvent, licenseKeyFingerprint } from "@/lib/db";
+import { rateLimit, ipOf, ipPrefix } from "@/lib/ratelimit";
 
-// MakoBot Build 103+ POSTs here from UpdateChecker.LaunchInstaller right
-// before launching the auto-update installer. Best-effort telemetry — the
-// client's failure handling treats any non-2xx as silent (the update still
-// proceeds). We never block, never retry, never expose user-facing errors.
+// Older MakoBot builds (the retired C# engine, Build 103 on) POST here from
+// UpdateChecker.LaunchInstaller right before launching an auto-update. The
+// current invitation builds never call it (checked against the MakoBot source
+// 2026-12-10); it stays only so those older copies keep updating quietly.
+// Best-effort: the client treats any answer as fine and never retries.
 //
 // Body: { fromVersion: "2.0.0.102", toVersion: "2.0.0.103", licenseKey?: "MAKO-..." }
-// All fields optional; we record what we can and move on.
+//
+// What is kept (audit 2026-12-10): the two version strings, the first three
+// parts of the IP address, the browser string, and a one-way fingerprint of
+// the licence key (lib/db.ts licenseKeyFingerprint), never the key itself,
+// which is the credential. The fingerprint still lets Admin > Keys show which
+// version each key is running.
+
+const KEY_RX = /^MAKO-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}$/;
 
 export async function POST(request: NextRequest) {
+  const ip = ipOf(request);
+  // One update at a time per computer; 10 a minute is far above real use.
+  if (!rateLimit(`update-installed:${ip ?? "unknown"}`, 10, 60_000).ok) {
+    return NextResponse.json({ ok: false }, { status: 429 });
+  }
   try {
     const body = await request.json().catch(() => ({}));
-    const fromVersion = typeof body.fromVersion === "string" ? body.fromVersion.slice(0, 50) : null;
-    const toVersion = typeof body.toVersion === "string" ? body.toVersion.slice(0, 50) : null;
-    const licenseKey = typeof body.licenseKey === "string" ? body.licenseKey.slice(0, 50) : null;
-
-    const ip =
-      request.headers.get("x-forwarded-for")?.split(",")[0].trim() ||
-      request.headers.get("x-real-ip") ||
-      null;
-    const userAgent = request.headers.get("user-agent")?.slice(0, 500) || null;
+    const version = (v: unknown) => (typeof v === "string" && /^[0-9A-Za-z.\- ]{1,50}$/.test(v) ? v : null);
+    const fromVersion = version(body.fromVersion);
+    const toVersion = version(body.toVersion);
+    const rawKey = typeof body.licenseKey === "string" ? body.licenseKey.trim().toUpperCase().slice(0, 50) : "";
+    const keyPrint = KEY_RX.test(rawKey) ? licenseKeyFingerprint(rawKey) : null;
+    const userAgent = request.headers.get("user-agent")?.slice(0, 300) || null;
 
     await ensureUpdateEventsTable();
-    await recordUpdateEvent({ fromVersion, toVersion, licenseKey, ip, userAgent });
+    await recordUpdateEvent({ fromVersion, toVersion, licenseKey: keyPrint, ip: ipPrefix(ip), userAgent });
     return NextResponse.json({ ok: true });
   } catch (err) {
     // Best-effort. If our DB is down, the desktop client just doesn't know
-    // we missed this event — far better than blocking the user's update.
-    return NextResponse.json({ ok: false, error: (err as Error).message }, { status: 200 });
+    // we missed this event; far better than blocking the user's update. The
+    // reason stays in the server log, never in the answer.
+    console.error("[update-installed] could not record the event:", err);
+    return NextResponse.json({ ok: false }, { status: 200 });
   }
 }

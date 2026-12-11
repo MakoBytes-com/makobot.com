@@ -1,4 +1,5 @@
 import postgres from "postgres";
+import { createHash, randomBytes } from "node:crypto";
 
 function daysAgo(days: number): string {
   const d = new Date();
@@ -95,14 +96,148 @@ export async function setupDatabase() {
 }
 
 // ─── USERS ───
+//
+// Sign-in identities (audit round 1b, 2026-12-11). users.google_id records
+// only the provider id of an account's FIRST sign-in. Every provider an
+// account has used is kept in makobot.user_identities (migration
+// db/migrations/20261211_user_identities.sql), and sign-in looks there first,
+// so a second provider keeps finding the same account even after its email
+// changes. The session is bound to the users.id this returns (lib/auth.ts),
+// never re-resolved by email.
+//
+// If that table is missing or unusable for any reason (not migrated yet,
+// wrong owner, no permission), the lookups below log it loudly and fall back
+// to the users.google_id match, so every account's first sign-in method (the
+// two admins' Google subs included) keeps working without it.
+
+export type SignInProvider = "google" | "github";
+
+/**
+ * FAIL SAFE (audit round 1c): user_identities is an addition, never a gate.
+ * ANY error reading or writing it (missing table 42P01, no permission 42501,
+ * RLS, a wrong column, a timeout) is logged loudly and sign-in carries on
+ * with the users.google_id match, so a mis-applied migration can never lock
+ * an admin out of their original sign-in method.
+ */
+function identityTableFailed(action: string, err: unknown, then = "Falling back to the users.google_id match."): void {
+  const e = err as { code?: string; message?: string };
+  const hint =
+    e?.code === "42P01"
+      ? "the table does not exist yet: apply db/migrations/20261211_user_identities.sql"
+      : e?.code === "42501"
+        ? "permission denied: the table must be owned by makobot_app (re-run db/migrations/20261211_user_identities.sql, which fixes ownership)"
+        : "unexpected error";
+  console.error(`[auth] IDENTITY TABLE FAILED while ${action} (${e?.code ?? "no code"}: ${e?.message ?? String(err)}); ${hint}. ${then}`);
+}
+
+async function identityRecord(sql: ReturnType<typeof getDb>, provider: SignInProvider, accountId: string): Promise<{ userId: number; emailAtLink: string | null } | null> {
+  try {
+    const [row] = await sql`
+      UPDATE user_identities SET last_seen_at = NOW()
+       WHERE provider = ${provider} AND provider_account_id = ${accountId}
+      RETURNING user_id, email_at_link`;
+    return row ? { userId: Number(row.user_id), emailAtLink: row.email_at_link ? String(row.email_at_link) : null } : null;
+  } catch (err) {
+    identityTableFailed("looking up a sign-in", err);
+    return null;
+  }
+}
+
+async function userIdForIdentity(sql: ReturnType<typeof getDb>, provider: SignInProvider, accountId: string): Promise<number | null> {
+  return (await identityRecord(sql, provider, accountId))?.userId ?? null;
+}
+
+async function linkIdentity(sql: ReturnType<typeof getDb>, provider: SignInProvider, accountId: string, userId: number, email: string | null, emailTrusted: boolean) {
+  try {
+    // DO NOTHING on a clash: an identity, once linked, is never moved to a
+    // different account by a later sign-in.
+    await sql`
+      INSERT INTO user_identities (provider, provider_account_id, user_id, email_at_link, email_trusted)
+      VALUES (${provider}, ${accountId}, ${userId}, ${email}, ${emailTrusted})
+      ON CONFLICT (provider, provider_account_id) DO NOTHING`;
+  } catch (err) {
+    identityTableFailed("recording a sign-in", err);
+  }
+}
+
+/** The users.google_id form of a provider identity (kept for the first-sign-in column). */
+export function legacyOauthId(provider: SignInProvider, accountId: string): string {
+  return provider === "github" ? `github-${accountId}` : accountId;
+}
+
+/**
+ * users.email is NOT NULL UNIQUE, but an email the provider cannot prove
+ * (lib/auth.ts emailIsTrusted) must never sit there: it would block, or be
+ * mistaken for, the mailbox's real owner (audit round 1f). Such an account
+ * gets this placeholder instead; the provider's email is kept on its
+ * identity (user_identities.email_at_link, email_trusted = false). The
+ * session shows no email for it (lib/auth.ts).
+ */
+const UNVERIFIED_EMAIL_DOMAIN = "unverified.makobot.invalid";
+export function isUnverifiedPlaceholderEmail(email: unknown): boolean {
+  return typeof email === "string" && email.toLowerCase().endsWith("@" + UNVERIFIED_EMAIL_DOMAIN);
+}
+function unverifiedPlaceholderEmail(): string {
+  return `unverified-${randomBytes(9).toString("hex")}@${UNVERIFIED_EMAIL_DOMAIN}`;
+}
+
+/**
+ * Thrown when a sign-in's provider identity is not linked to any account but
+ * its email already belongs to one (audit round 1f: accounts are never joined
+ * by email, whatever the provider says). lib/auth.ts turns it into a plain
+ * message pointing to Sign-in methods, where a signed-in person links it.
+ */
+export class LinkRefusedError extends Error {
+  readonly userId: number;
+  constructor(userId: number) {
+    super("This sign-in's email belongs to an existing account that this sign-in method is not linked to.");
+    this.name = "LinkRefusedError";
+    this.userId = userId;
+  }
+}
+
+/** How a sign-in found its account; "new" when it made one. */
+export type LinkedBy = "identity" | "legacy" | "new";
+
+/**
+ * The account for this sign-in, created if new. An identity is the
+ * provider's stable account id ONLY (Google "sub", GitHub numeric id); the
+ * email never picks an account (audit round 1f).
+ *
+ *   1. a recorded identity (user_identities), whatever the email is now;
+ *   2. the account created with this identity (users.google_id, which holds
+ *      "github-<id>" for GitHub); it is recorded so step 1 finds it next time;
+ *   3. otherwise, if an account already has this email: refused
+ *      (LinkRefusedError). A second provider is joined only by its owner,
+ *      signed in, through Sign-in methods (lib/account-link.ts);
+ *   4. otherwise a NEW account. Its email is the provider's only if
+ *      `emailTrusted`; an unproven one is kept on the identity and the
+ *      account gets a placeholder (isUnverifiedPlaceholderEmail).
+ *
+ * Production had no account that only an email could find (read-only check
+ * 2026-12-11: 3 users, two with a Google sub, one "community-system"
+ * placeholder that is not a person), so no email-only path is kept.
+ *
+ * `emailTrusted` (lib/auth.ts emailIsTrusted): a Gmail address, a Google
+ * Workspace account whose "hd" is the email's domain, or a GitHub address
+ * with GitHub's own verified flag.
+ */
 export async function findOrCreateUser(profile: {
-  google_id: string;
+  provider: SignInProvider;
+  accountId: string;
   email: string;
   name: string;
   avatar_url: string;
   github_username?: string;
-}) {
+  emailTrusted: boolean;
+}): Promise<UserRowLike & { email?: string; is_admin?: boolean; linked_by: LinkedBy }> {
   const sql = getDb();
+  // The email may be empty (a GitHub account with no public address): the
+  // stable id is what signs in (round 1g). An empty email is never trusted.
+  const email = (profile.email || "").trim();
+  if (!profile.accountId) throw new Error("A provider account id is required.");
+  const emailTrusted = profile.emailTrusted && email !== "";
+  const legacyId = legacyOauthId(profile.provider, profile.accountId);
 
   // Explicit column list throughout — never SELECT * on users. avatar_data
   // is BYTEA and can be tens of KB per row; pulling it into every session
@@ -111,38 +246,442 @@ export async function findOrCreateUser(profile: {
   const userCols = sql`id, google_id, email, name, avatar_url, is_admin,
     created_at, username, display_name, bio, github_username, is_verified`;
 
-  // Check by oauth ID first, then by email (handles users who sign in with both providers)
-  const existing = await sql`
-    SELECT ${userCols} FROM users WHERE google_id = ${profile.google_id}
-  `;
-  if (existing.length > 0) {
-    // Update github_username if signing in with GitHub and we didn't have it
-    if (profile.github_username && !existing[0].github_username) {
-      await sql`UPDATE users SET github_username = ${profile.github_username} WHERE id = ${existing[0].id}`;
-    }
-    return refreshProfilePicture(sql, existing[0] as unknown as UserRowLike, profile);
+  type FoundUser = UserRowLike & { email?: string; github_username?: string | null };
+  const first = async (q: Promise<unknown>) => ((await q) as FoundUser[])[0] ?? null;
+  let row: FoundUser | null = null;
+  let linkedBy: LinkedBy | null = null;
+
+  const identity = await identityRecord(sql, profile.provider, profile.accountId);
+  if (identity) {
+    row = await first(sql`SELECT ${userCols} FROM users WHERE id = ${identity.userId}`);
+    if (row) linkedBy = "identity";
+  }
+  if (!row) {
+    row = await first(sql`SELECT ${userCols} FROM users WHERE google_id = ${legacyId}`);
+    if (row) linkedBy = "legacy";
   }
 
-  // Check if user exists by email (signed in with different provider before)
-  const byEmail = await sql`SELECT ${userCols} FROM users WHERE email = ${profile.email}`;
-  if (byEmail.length > 0) {
-    // Link this provider to existing account
-    if (profile.github_username && !byEmail[0].github_username) {
-      await sql`UPDATE users SET github_username = ${profile.github_username} WHERE id = ${byEmail[0].id}`;
+  if (row) {
+    if (linkedBy === "legacy") await linkIdentity(sql, profile.provider, profile.accountId, row.id, email || null, emailTrusted);
+    if (profile.github_username && !row.github_username) {
+      await sql`UPDATE users SET github_username = ${profile.github_username} WHERE id = ${row.id}`;
     }
-    return refreshProfilePicture(sql, byEmail[0] as unknown as UserRowLike, profile);
+    // The provider now reports a different email. The account takes it only
+    // if it is proven (emailTrusted), no other account holds it, and this
+    // identity is the one that carries the account's email: the identity the
+    // account was made with, one recorded with that same email, or any of the
+    // account's identities while the account only has a placeholder. A
+    // provider linked on purpose with a different email never swaps the
+    // account's email back and forth (round 1e). If another account holds it,
+    // both are left as they are and this sign-in stays on its own account (the
+    // session is bound to the id, not the email).
+    const accountEmail = String(row.email || "").toLowerCase();
+    const placeholder = isUnverifiedPlaceholderEmail(accountEmail);
+    const carriesEmail = placeholder || linkedBy === "legacy" || (identity?.emailAtLink || "").toLowerCase() === accountEmail;
+    if (email && email.toLowerCase() !== accountEmail && carriesEmail) {
+      if (!emailTrusted) {
+        console.error(`[auth] ${profile.provider} sign-in for user ${row.id} reports an email that is not proven current; the account keeps its ${placeholder ? "placeholder" : "old email"}.`);
+      } else {
+        const [taken] = await sql`SELECT id FROM users WHERE LOWER(email) = LOWER(${email}) AND id <> ${row.id}`;
+        if (!taken) {
+          await sql`UPDATE users SET email = ${email} WHERE id = ${row.id}`;
+          row.email = email;
+          try {
+            await sql`UPDATE user_identities SET email_at_link = ${email}, email_trusted = TRUE WHERE provider = ${profile.provider} AND provider_account_id = ${profile.accountId}`;
+          } catch (err) {
+            identityTableFailed("recording a new email", err);
+          }
+        } else {
+          console.error(`[auth] ${profile.provider} sign-in for user ${row.id} reports an email that user ${taken.id} already holds; both accounts left unchanged, signed in as user ${row.id}`);
+        }
+      }
+    }
+    return { ...(await refreshProfilePicture(sql, row, profile)), linked_by: linkedBy as LinkedBy };
   }
 
-  // Generate default username from GitHub username or email
-  const defaultUsername = (profile.github_username || profile.email.split("@")[0])
-    .toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 30);
-  const result = await sql`
-    INSERT INTO users (google_id, email, name, avatar_url, username, display_name, github_username)
-    VALUES (${profile.google_id}, ${profile.email}, ${profile.name}, ${profile.avatar_url}, ${defaultUsername}, ${profile.name}, ${profile.github_username || null})
-    RETURNING id, google_id, email, name, avatar_url, is_admin, created_at,
-              username, display_name, bio, github_username, is_verified
-  `;
-  return result[0];
+  // Not linked to any account. An account that already has this email is
+  // never joined by email: its owner links this method from Sign-in methods.
+  const [holder] = email ? await sql`SELECT id FROM users WHERE LOWER(email) = LOWER(${email}) ORDER BY id LIMIT 1` : [];
+  if (holder) {
+    console.error(`[auth] REFUSED: a ${profile.provider} identity not linked to any account has the email of user ${holder.id}; accounts are not joined by email (sign in the usual way, then link it).`);
+    throw new LinkRefusedError(Number(holder.id));
+  }
+
+  // A new account. Only a proven email becomes the account's email.
+  const accountEmail = emailTrusted ? email : unverifiedPlaceholderEmail();
+  if (!emailTrusted) console.error(`[auth] new ${profile.provider} account with an email the provider cannot prove; stored on the identity only, the account gets a placeholder.`);
+
+  // Default username from the GitHub login or the email's local part. It is
+  // UNIQUE, and two people can share a local part (john@a.com, john@b.com) or
+  // a GitHub login can match someone's email prefix: on a clash, add a short
+  // random suffix rather than failing the whole sign-in.
+  const base = (profile.github_username || email.split("@")[0])
+    .toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 30) || "user";
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const username = attempt === 0 ? base : `${base.slice(0, 23)}-${randomBytes(3).toString("hex")}`;
+    const [taken] = await sql`SELECT 1 FROM users WHERE username = ${username}`;
+    if (taken) continue;
+    try {
+      const result = await sql`
+        INSERT INTO users (google_id, email, name, avatar_url, username, display_name, github_username)
+        VALUES (${legacyId}, ${accountEmail}, ${profile.name}, ${profile.avatar_url}, ${username}, ${profile.name}, ${profile.github_username || null})
+        RETURNING id, google_id, email, name, avatar_url, is_admin, created_at,
+                  username, display_name, bio, github_username, is_verified
+      `;
+      await linkIdentity(sql, profile.provider, profile.accountId, Number(result[0].id), email || null, emailTrusted);
+      return { ...(result[0] as unknown as UserRowLike), linked_by: "new" as LinkedBy };
+    } catch (err) {
+      const e = err as { code?: string; constraint_name?: string };
+      // Someone took the same username between the check and the insert: try another.
+      if (e.code === "23505" && e.constraint_name === "users_username_key") continue;
+      // The same identity's first sign-in raced itself (two tabs): use the row
+      // the other request made. Anyone else's account with this email: refused.
+      if (e.code === "23505" && (e.constraint_name === "users_email_key" || e.constraint_name === "users_google_id_key")) {
+        const [again] = await sql`SELECT ${userCols} FROM users WHERE google_id = ${legacyId}`;
+        if (again) {
+          await linkIdentity(sql, profile.provider, profile.accountId, Number(again.id), email || null, emailTrusted);
+          return { ...(again as unknown as UserRowLike), linked_by: "legacy" as LinkedBy };
+        }
+        const [other] = email ? await sql`SELECT id FROM users WHERE LOWER(email) = LOWER(${email}) ORDER BY id LIMIT 1` : [];
+        if (other) throw new LinkRefusedError(Number(other.id));
+      }
+      throw err;
+    }
+  }
+  throw new Error("Could not pick a free username for this account.");
+}
+
+/**
+ * OWNER_EMAILS promotion, bound to stable provider ids (audit rounds 1d-1f).
+ *
+ * The allowlist names emails, but an email alone is not proof (see
+ * findOrCreateUser). So the first time an allowlisted email arrives with an
+ * email the provider proves is current (emailTrusted: a Gmail address, a
+ * Google Workspace account whose "hd" is the email's domain, or a
+ * GitHub-verified address), the provider identity behind it ("google:<sub>",
+ * "github:<id>") is recorded in site_settings "owner_bindings". From then on
+ * a sign-in is recognised as the owner's by that stable id (round 1f), not by
+ * whatever email the provider reports that day, and only for the account the
+ * identity is linked to. More identities are added only by the owner
+ * themselves, signed in, through "Link Google / GitHub" (linkIdentityToUser);
+ * a different identity with the owner's email is refused. An unproven email
+ * NEVER creates the first binding,
+ * even on an account that is already an admin (round 1e): such an account
+ * keeps its admin flag (nothing here ever removes it), it just is not
+ * re-asserted. Refusals are logged. Returns what happened, for the log and
+ * the tests.
+ */
+export type OwnerPromotion = "not-owner-email" | "bound" | "promoted" | "already-admin" | "refused-other-identity" | "refused-untrusted" | "email-mismatch";
+
+type AnySql = ReturnType<typeof getDb>;
+type Tx = postgres.TransactionSql<AnySql extends postgres.Sql<infer T> ? T : never>;
+type OwnerBindings = Record<string, string[]>;
+
+/** Read owner_bindings inside a transaction that holds the owner-bindings lock. */
+async function readOwnerBindings(tx: Tx): Promise<OwnerBindings> {
+  const [setting] = await tx`SELECT value FROM site_settings WHERE key = 'owner_bindings'`;
+  try {
+    const v = setting ? JSON.parse(String(setting.value)) : {};
+    if (v && typeof v === "object" && !Array.isArray(v)) return v as OwnerBindings;
+  } catch {
+    /* unreadable: treated as no bindings, rewritten only by a proven sign-in */
+  }
+  return {};
+}
+
+async function saveOwnerBindings(tx: Tx, bindings: OwnerBindings, userId: number) {
+  await tx`INSERT INTO site_settings (key, value, updated_at, updated_by) VALUES ('owner_bindings', ${JSON.stringify(bindings)}, NOW(), ${userId})
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW(), updated_by = EXCLUDED.updated_by`;
+}
+
+export async function promoteOwnerIfBound(a: {
+  ownerEmails: string[];
+  email: string;
+  provider: SignInProvider;
+  accountId: string;
+  userId: number;
+  emailTrusted: boolean;
+}): Promise<OwnerPromotion> {
+  const providerEmail = (a.email || "").trim().toLowerCase();
+  const key = `${a.provider}:${a.accountId}`;
+  const sql = getDb();
+  await ensureSettingsTable();
+  return sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext('makobot.owner-bindings'))`;
+    const [user] = await tx`SELECT id, email, google_id, is_admin FROM users WHERE id = ${a.userId}`;
+    if (!user) return "email-mismatch" as const;
+    const bindings = await readOwnerBindings(tx);
+
+    // 1. Already bound (round 1f): found by the stable id, whatever email the
+    //    provider reports today. The identity must really be this account's.
+    const boundTo = Object.keys(bindings).find((e) => Array.isArray(bindings[e]) && bindings[e].includes(key));
+    if (boundTo) {
+      if (!a.ownerEmails.includes(boundTo)) return "not-owner-email" as const; // taken off the allowlist
+      const mine = (await methodsOf(tx, a.userId, String(user.google_id))).some((m) => `${m.provider}:${m.accountId}` === key);
+      if (!mine) {
+        console.error(`[auth] REFUSED owner promotion: ${key} is bound to an owner but is not linked to user ${a.userId}.`);
+        return "refused-other-identity" as const;
+      }
+      if (user.is_admin) return "already-admin" as const;
+      await tx`UPDATE users SET is_admin = TRUE, session_version = session_version + 1 WHERE id = ${a.userId}`;
+      console.error(`[auth] owner re-promoted: user ${a.userId} via bound ${key}.`);
+      return "promoted" as const;
+    }
+
+    // 2. Not bound. Only an allowlisted email can start a binding, and only
+    //    once: an owner email that already has bindings takes new identities
+    //    only through Sign-in methods (linkIdentityToUser).
+    if (!a.ownerEmails.includes(providerEmail)) return "not-owner-email" as const;
+    if (Array.isArray(bindings[providerEmail]) && bindings[providerEmail].length) {
+      console.error(`[auth] REFUSED owner promotion: ${key} is not an identity recorded for this owner email (user ${a.userId}).`);
+      return "refused-other-identity" as const;
+    }
+    // 3. The FIRST binding needs the provider's proof of the email, and the
+    //    account must be the one holding that (proven) email.
+    if (!a.emailTrusted) {
+      console.error(`[auth] REFUSED owner binding for user ${a.userId}: the first sign-in for this owner email must prove the email (${key}); admin flag left as it is.`);
+      return "refused-untrusted" as const;
+    }
+    if (String(user.email).toLowerCase() !== providerEmail) return "email-mismatch" as const;
+    bindings[providerEmail] = [key];
+    await saveOwnerBindings(tx, bindings, a.userId);
+    if (user.is_admin) return "bound" as const;
+    await tx`UPDATE users SET is_admin = TRUE, session_version = session_version + 1 WHERE id = ${a.userId}`;
+    return "promoted" as const;
+  }) as Promise<OwnerPromotion>;
+}
+
+/** The users.id a provider identity belongs to, or null (also null before the migration, after the legacy check). */
+export async function findUserIdForIdentity(provider: SignInProvider, accountId: string): Promise<number | null> {
+  const sql = getDb();
+  const viaIdentity = await userIdForIdentity(sql, provider, accountId);
+  if (viaIdentity != null) return viaIdentity;
+  const [row] = await sql`SELECT id FROM users WHERE google_id = ${legacyOauthId(provider, accountId)}`;
+  return row ? Number(row.id) : null;
+}
+
+/**
+ * What a session needs re-checked on every request (round 1g,
+ * lib/session-check.ts): the account, its session_version, and whether the
+ * identity the session signed in with is still linked to it.
+ * Before 20261211_user_identities.sql is applied there is no
+ * session_version column; nobody can have bumped it then, so 0 is exact.
+ */
+/** The session check could not get an answer (as opposed to a "no"). */
+export class SessionLookupError extends Error {
+  constructor(cause: unknown) {
+    super("The sign-in method lookup failed; the session could not be checked.", { cause });
+    this.name = "SessionLookupError";
+  }
+}
+
+export interface SessionAccount {
+  id: number;
+  email: string;
+  isAdmin: boolean;
+  sessionVersion: number;
+  linked: boolean;
+}
+export async function getSessionAccount(userId: number, provider: SignInProvider, accountId: string): Promise<SessionAccount | null> {
+  const sql = getDb();
+  let row: Record<string, unknown> | undefined;
+  try {
+    [row] = await sql`SELECT id, email, is_admin, google_id, session_version FROM users WHERE id = ${userId}`;
+  } catch (err) {
+    if ((err as { code?: string }).code !== "42703") throw err;
+    console.error("[auth] users.session_version is missing: apply db/migrations/20261211_user_identities.sql. Every session version counts as 0 until then.");
+    [row] = await sql`SELECT id, email, is_admin, google_id, 0 AS session_version FROM users WHERE id = ${userId}`;
+  }
+  if (!row) return null;
+  let linked = String(row.google_id) === legacyOauthId(provider, accountId);
+  if (!linked) {
+    // "Not linked" must come only from a real answer. If the lookup itself
+    // fails, throw: lib/auth.ts then grants nothing for this request but keeps
+    // the cookie (checkFailed), instead of signing the person out (round 1h).
+    let hit: unknown;
+    try {
+      [hit] = await sql`SELECT 1 AS one FROM user_identities WHERE provider = ${provider} AND provider_account_id = ${accountId} AND user_id = ${userId}`;
+    } catch (err) {
+      identityTableFailed("checking a session", err, "This request gets no rights; the session is kept until the check can run.");
+      throw new SessionLookupError(err);
+    }
+    linked = Boolean(hit);
+  }
+  return { id: Number(row.id), email: String(row.email ?? ""), isAdmin: row.is_admin === true, sessionVersion: Number(row.session_version ?? 0), linked };
+}
+
+// ─── SIGN-IN METHODS: LINK AND UNLINK (audit round 1e) ───
+//
+// A signed-in person links another provider on purpose from /get-key
+// ("Sign-in methods"), instead of the site guessing from matching emails.
+// Pressing "Link Google" makes a one-time intent (createLinkIntent): a random
+// token whose SHA-256 is stored in makobot.link_intents with the account id,
+// the provider and a 10-minute expiry, and whose raw value goes into an
+// HttpOnly cookie sent only to /api/auth/callback. On the way back the token
+// is burned (consumeLinkIntent) and, only if it was made for the account the
+// browser is still signed in to, the provider identity is attached to that
+// account by its stable id, whatever its email (linkIdentityToUser).
+// Migration: db/migrations/20261211_link_intents.sql.
+
+export const LINK_INTENT_TOKEN_RX = /^[A-Za-z0-9_-]{43}$/;
+
+function linkTokenHash(token: string): string {
+  return createHash("sha256").update(token, "utf8").digest("hex");
+}
+
+/** A fresh one-time link token for this account and provider; replaces any earlier one. */
+export async function createLinkIntent(userId: number, provider: SignInProvider): Promise<string> {
+  const token = randomBytes(32).toString("base64url");
+  const sql = getDb();
+  await sql.begin(async (tx) => {
+    // One live request per account, and no pile-up of old ones.
+    await tx`DELETE FROM link_intents WHERE user_id = ${userId} OR expires_at < NOW() - INTERVAL '1 day'`;
+    await tx`INSERT INTO link_intents (token_hash, user_id, provider, expires_at)
+             VALUES (${linkTokenHash(token)}, ${userId}, ${provider}, NOW() + INTERVAL '10 minutes')`;
+  });
+  return token;
+}
+
+/**
+ * Burn a link token. True only if it was unused, unexpired, made for this
+ * provider AND for `sessionUserId`. Any presented token is spent, match or
+ * not, so it can never be tried twice.
+ */
+export async function consumeLinkIntent(token: string, provider: SignInProvider, sessionUserId: number): Promise<boolean> {
+  if (!LINK_INTENT_TOKEN_RX.test(token)) return false;
+  const sql = getDb();
+  const [row] = await sql`
+    UPDATE link_intents SET used_at = NOW()
+     WHERE token_hash = ${linkTokenHash(token)} AND used_at IS NULL
+    RETURNING user_id, provider, (expires_at > NOW()) AS live`;
+  return Boolean(row && row.live === true && row.provider === provider && Number(row.user_id) === sessionUserId);
+}
+
+export interface SignInMethod {
+  provider: SignInProvider;
+  accountId: string;
+  email: string | null;
+  linkedAt: string | null;
+}
+
+async function methodsOf(q: AnySql | Tx, userId: number, legacyGoogleId: string | null): Promise<SignInMethod[]> {
+  const rows = await q`SELECT provider, provider_account_id, email_at_link, created_at FROM user_identities WHERE user_id = ${userId} ORDER BY created_at, provider`;
+  const out: SignInMethod[] = rows.map((r) => ({
+    provider: r.provider as SignInProvider,
+    accountId: String(r.provider_account_id),
+    email: r.email_at_link ? String(r.email_at_link) : null,
+    linkedAt: r.created_at ? new Date(r.created_at as string).toISOString() : null,
+  }));
+  // The identity an account was created with, if the backfill never recorded it.
+  const legacy = legacyGoogleId ?? "";
+  const m = /^github-([0-9]+)$/.exec(legacy) ?? (/^[0-9]+$/.test(legacy) ? [legacy, legacy] : null);
+  if (m) {
+    const provider: SignInProvider = legacy.startsWith("github-") ? "github" : "google";
+    if (!out.some((x) => x.provider === provider && x.accountId === m[1])) out.unshift({ provider, accountId: m[1], email: null, linkedAt: null });
+  }
+  return out;
+}
+
+/** The sign-in methods linked to this account (throws if user_identities is unusable). */
+export async function listSignInMethods(userId: number): Promise<SignInMethod[]> {
+  const sql = getDb();
+  const [user] = await sql`SELECT google_id FROM users WHERE id = ${userId}`;
+  if (!user) return [];
+  return methodsOf(sql, userId, String(user.google_id));
+}
+
+export type LinkOutcome = "linked" | "already" | "taken" | "no-account";
+
+/**
+ * Attach a provider identity to `userId` (who proved it by being signed in
+ * and completing that provider's sign-in with a valid link intent), whatever
+ * the provider's email says. An identity that already belongs to ANOTHER
+ * account is never moved: "taken". If the account is an owner account whose
+ * owner_bindings already exist, the new identity is added to them, since the
+ * signed-in owner just proved it. (It never creates the first binding: that
+ * takes a provider-proven email, see promoteOwnerIfBound.)
+ */
+export async function linkIdentityToUser(a: {
+  userId: number;
+  provider: SignInProvider;
+  accountId: string;
+  email: string | null;
+  emailTrusted: boolean;
+  ownerEmails: string[];
+}): Promise<LinkOutcome> {
+  const sql = getDb();
+  await ensureSettingsTable();
+  const key = `${a.provider}:${a.accountId}`;
+  return sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext('makobot.owner-bindings'))`;
+    const [user] = await tx`SELECT id, email, google_id, is_admin FROM users WHERE id = ${a.userId} FOR UPDATE`;
+    if (!user) return "no-account" as const;
+    const [legacyOwner] = await tx`SELECT id FROM users WHERE google_id = ${legacyOauthId(a.provider, a.accountId)}`;
+    if (legacyOwner && Number(legacyOwner.id) !== a.userId) return "taken" as const;
+    const inserted = await tx`
+      INSERT INTO user_identities (provider, provider_account_id, user_id, email_at_link, email_trusted)
+      VALUES (${a.provider}, ${a.accountId}, ${a.userId}, ${a.email ? a.email.slice(0, 255) : null}, ${a.email ? a.emailTrusted : null})
+      ON CONFLICT (provider, provider_account_id) DO NOTHING
+      RETURNING user_id`;
+    if (!inserted.length) {
+      const [owner] = await tx`SELECT user_id FROM user_identities WHERE provider = ${a.provider} AND provider_account_id = ${a.accountId}`;
+      return owner && Number(owner.user_id) === a.userId ? ("already" as const) : ("taken" as const);
+    }
+    if (legacyOwner) return "already" as const; // was the account's first identity, now recorded
+    // An owner account is one whose identities are already in an owner
+    // binding (by stable id, not by email): the new identity joins it.
+    const mine = (await methodsOf(tx, a.userId, String(user.google_id))).map((m) => `${m.provider}:${m.accountId}`);
+    const bindings = await readOwnerBindings(tx);
+    const ownerEmail = Object.keys(bindings).find((e) => a.ownerEmails.includes(e) && Array.isArray(bindings[e]) && bindings[e].some((k) => k !== key && mine.includes(k)));
+    if (ownerEmail && !bindings[ownerEmail].includes(key)) {
+      bindings[ownerEmail] = [...bindings[ownerEmail], key];
+      await saveOwnerBindings(tx, bindings, a.userId);
+      console.error(`[auth] owner binding for user ${a.userId} now includes ${key} (linked while signed in).`);
+    }
+    return "linked" as const;
+  }) as Promise<LinkOutcome>;
+}
+
+export type UnlinkOutcome = "unlinked" | "last" | "not-found";
+
+/**
+ * Remove one sign-in method from `userId`, only while at least one other
+ * remains. Also drops it from owner_bindings. If it was the identity the
+ * account was created with, users.google_id is given a placeholder so the
+ * old fallback lookup cannot find it either.
+ */
+export async function unlinkIdentity(userId: number, provider: SignInProvider, accountId: string): Promise<UnlinkOutcome> {
+  const sql = getDb();
+  await ensureSettingsTable();
+  const key = `${provider}:${accountId}`;
+  return sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext('makobot.owner-bindings'))`;
+    const [user] = await tx`SELECT id, email, google_id FROM users WHERE id = ${userId} FOR UPDATE`;
+    if (!user) return "not-found" as const;
+    const methods = await methodsOf(tx, userId, String(user.google_id));
+    if (!methods.some((m) => m.provider === provider && m.accountId === accountId)) return "not-found" as const;
+    if (methods.length < 2) return "last" as const;
+    await tx`DELETE FROM user_identities WHERE provider = ${provider} AND provider_account_id = ${accountId} AND user_id = ${userId}`;
+    // Every existing session of the account ends, including any opened with
+    // the removed method (round 1g); the person signs in again.
+    await tx`UPDATE users SET session_version = session_version + 1 WHERE id = ${userId}`;
+    if (String(user.google_id) === legacyOauthId(provider, accountId)) {
+      await tx`UPDATE users SET google_id = ${`unlinked-${userId}-${randomBytes(6).toString("hex")}`} WHERE id = ${userId}`;
+    }
+    // Out of every owner binding it appears in (normally just this account's email).
+    const bindings = await readOwnerBindings(tx);
+    let changed = false;
+    for (const [ownerEmail, keys] of Object.entries(bindings)) {
+      if (!Array.isArray(keys) || !keys.includes(key)) continue;
+      const rest = keys.filter((k) => k !== key);
+      if (rest.length) bindings[ownerEmail] = rest;
+      else delete bindings[ownerEmail];
+      changed = true;
+    }
+    if (changed) await saveOwnerBindings(tx, bindings, userId);
+    console.log(`[auth] UNLINKED ${key} from user ${userId}.`);
+    return "unlinked" as const;
+  }) as Promise<UnlinkOutcome>;
 }
 
 // The picture link was stored once, at the very first sign-in, and never
@@ -226,9 +765,42 @@ export async function getUserCount() {
   return parseInt(rows[0].count as string);
 }
 
-export async function setUserAdmin(userId: number, isAdmin: boolean) {
+/** Promote a user. Returns false when no such user exists. */
+export async function setUserAdmin(userId: number, isAdmin: true): Promise<boolean> {
   const sql = getDb();
-  await sql`UPDATE users SET is_admin = ${isAdmin} WHERE id = ${userId}`;
+  // Any change to admin rights signs out the account's existing sessions (round 1g).
+  const rows = await sql`UPDATE users SET is_admin = ${isAdmin}, session_version = session_version + 1 WHERE id = ${userId} RETURNING id`;
+  return rows.length > 0;
+}
+
+export type DemoteResult = "ok" | "self" | "missing" | "last-admin" | "not-admin";
+
+/**
+ * Remove admin rights, never from the caller and never from the last admin.
+ * The count and the update run in one transaction behind a transaction-level
+ * advisory lock, so two admins demoting each other at the same moment are
+ * handled one after the other: the second sees one admin left and is refused
+ * (audit round 1b). The lock is released at COMMIT, so it is safe behind
+ * Supabase's transaction pooler.
+ */
+export async function demoteAdmin(targetId: number, actorId: number): Promise<DemoteResult> {
+  if (targetId === actorId) return "self";
+  const sql = getDb();
+  return sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext('makobot.admin-membership'))`;
+    // Re-checked under the lock: an admin demoted a moment ago by someone
+    // else cannot go on to demote anyone.
+    const [actor] = await tx`SELECT is_admin FROM users WHERE id = ${actorId}`;
+    if (!actor?.is_admin) return "not-admin" as const;
+    const [target] = await tx`SELECT id, is_admin FROM users WHERE id = ${targetId}`;
+    if (!target) return "missing" as const;
+    if (!target.is_admin) return "ok" as const;
+    const [{ n }] = await tx`SELECT COUNT(*)::int AS n FROM users WHERE is_admin = TRUE`;
+    if (Number(n) <= 1) return "last-admin" as const;
+    // The demoted admin's existing sessions end now, not at their next sign-in (round 1g).
+    await tx`UPDATE users SET is_admin = FALSE, session_version = session_version + 1 WHERE id = ${targetId}`;
+    return "ok" as const;
+  }) as Promise<DemoteResult>;
 }
 
 /**
@@ -304,18 +876,30 @@ export async function deleteUser(userId: number) {
     }
     // App update checks carry the licence key, IP and browser; the key goes
     // below, and nothing should still tie those rows to this person.
+    // Rows written since 2026-12-10 hold a fingerprint of the key, older ones
+    // the key itself (until migration 20261210_scrub_keys_and_emails runs).
     const [{ updates }] = await tx`SELECT to_regclass('update_events') IS NOT NULL AS updates`;
     if (updates) {
-      await tx`
-        UPDATE update_events SET license_key = NULL, ip = NULL, user_agent = NULL
-        WHERE license_key IN (SELECT key FROM license_keys WHERE user_id = ${userId})
-      `;
+      const keys = (await tx`SELECT key FROM license_keys WHERE user_id = ${userId}`).map((r) => String(r.key));
+      const prints = keys.map(licenseKeyFingerprint);
+      if (keys.length) {
+        await tx`
+          UPDATE update_events SET license_key = NULL, ip = NULL, user_agent = NULL
+          WHERE license_key = ANY(${tx.array(keys)}) OR license_key = ANY(${tx.array(prints)})
+        `;
+      }
     }
 
     // Keep the analytics, drop the identity — the IP address and browser too,
-    // which identify a person as surely as the account link does.
+    // which identify a person as surely as the account link does, and any
+    // email address an event carried (download events did until 2026-12-10).
     await tx`UPDATE downloads SET user_id = NULL, ip = NULL, user_agent = NULL WHERE user_id = ${userId}`;
-    await tx`UPDATE events    SET user_id = NULL, ip = NULL WHERE user_id = ${userId}`;
+    await tx`
+      UPDATE events SET user_id = NULL, ip = NULL,
+        data = CASE WHEN jsonb_typeof(data) = 'object' THEN data - 'email' ELSE data END
+      WHERE user_id = ${userId}
+         OR (jsonb_typeof(data) = 'object' AND lower(data->>'email') = (SELECT lower(email) FROM users WHERE id = ${userId}))
+    `;
 
     // Revoke the licence, then remove the person.
     await tx`DELETE FROM license_keys WHERE user_id = ${userId}`;
@@ -501,7 +1085,9 @@ export async function getAllKeys(limit = 100, offset = 0) {
     LEFT JOIN LATERAL (
       SELECT to_version, created_at
       FROM update_events
-      WHERE license_key = lk.key AND to_version IS NOT NULL
+      WHERE (license_key = lk.key
+             OR license_key = 'h:' || left(encode(sha256(convert_to('mako-key:' || lk.key, 'UTF8')), 'hex'), 40))
+        AND to_version IS NOT NULL
       ORDER BY created_at DESC
       LIMIT 1
     ) ue ON TRUE
@@ -533,14 +1119,16 @@ export async function getActiveKeyCount() {
   return parseInt(rows[0].count as string);
 }
 
-export async function updateKeyStatus(keyId: number, status: string) {
+/** Returns false when no such key exists. */
+export async function updateKeyStatus(keyId: number, status: string): Promise<boolean> {
   const sql = getDb();
-  await sql`UPDATE license_keys SET status = ${status} WHERE id = ${keyId}`;
+  return (await sql`UPDATE license_keys SET status = ${status} WHERE id = ${keyId} RETURNING id`).length > 0;
 }
 
-export async function updateKeyTier(keyId: number, tier: string) {
+/** Returns false when no such key exists. */
+export async function updateKeyTier(keyId: number, tier: string): Promise<boolean> {
   const sql = getDb();
-  await sql`UPDATE license_keys SET tier = ${tier} WHERE id = ${keyId}`;
+  return (await sql`UPDATE license_keys SET tier = ${tier} WHERE id = ${keyId} RETURNING id`).length > 0;
 }
 
 // ─── DOWNLOADS ───
@@ -803,6 +1391,27 @@ export async function upsertAppVersion(opts: {
   `;
 }
 
+/**
+ * The publish pipeline's registration (POST /api/versions/register) and the
+ * admin backfill. Adds a build it has not seen as "ok"; for one it already
+ * has, only the build number is refreshed. Status and message are NEVER
+ * touched here, so re-running a publish (a retry, or re-registering the same
+ * version) can never silently lift a block or deprecation set in Admin.
+ * Returns the status the version now has.
+ */
+export async function registerAppVersion(version: string, buildNumber: number, initial: { status?: "ok" | "deprecated" | "blocked"; message?: string | null } = {}) {
+  const sql = getDb();
+  const [row] = await sql`
+    INSERT INTO app_versions (version, build_number, status, message, updated_at)
+    VALUES (${version}, ${buildNumber}, ${initial.status ?? "ok"}, ${initial.message ?? null}, NOW())
+    ON CONFLICT (version) DO UPDATE SET
+      build_number = EXCLUDED.build_number,
+      updated_at = NOW()
+    RETURNING status
+  `;
+  return String(row?.status ?? "ok");
+}
+
 export async function setAppVersionStatus(
   version: string,
   status: "ok" | "deprecated" | "blocked",
@@ -848,7 +1457,15 @@ export function ensureSupportTicketsTable(): Promise<void> {
           page        TEXT,
           ip_prefix   TEXT,
           created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-          updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          -- Owner-alert delivery, per ticket. An existing table gets these
+          -- from db/migrations/20261211_support_ticket_alert_state.sql.
+          alert_state         TEXT NOT NULL DEFAULT 'sent' CHECK (alert_state IN ('pending','sent')),
+          alert_attempts      INTEGER NOT NULL DEFAULT 0,
+          alert_next_at       TIMESTAMPTZ,
+          alert_claimed_until TIMESTAMPTZ,
+          alert_last_error    TEXT,
+          alerted_at          TIMESTAMPTZ
         )
       `;
       await sql`CREATE INDEX IF NOT EXISTS support_tickets_status_idx ON support_tickets (status, created_at DESC)`;
@@ -875,6 +1492,16 @@ export async function ensureUpdateEventsTable() {
   `;
   await sql`CREATE INDEX IF NOT EXISTS idx_update_events_created_at ON update_events (created_at DESC)`;
   await sql`CREATE INDEX IF NOT EXISTS idx_update_events_license_key ON update_events (license_key)`;
+}
+
+/**
+ * A one-way fingerprint of a MAKO- licence key, stored instead of the key
+ * wherever only "which key was this" is needed. Same value as the SQL
+ * 'h:' || left(encode(sha256(convert_to('mako-key:' || key, 'UTF8')), 'hex'), 40)
+ * (getAllKeys joins on it; the 2026-12-10 migration converts old rows with it).
+ */
+export function licenseKeyFingerprint(key: string): string {
+  return `h:${createHash("sha256").update(`mako-key:${key}`, "utf8").digest("hex").slice(0, 40)}`;
 }
 
 export async function recordUpdateEvent(opts: {

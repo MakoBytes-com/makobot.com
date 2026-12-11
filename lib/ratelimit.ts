@@ -46,9 +46,20 @@ export function rateLimit(key: string, limit: number, windowMs: number): RateLim
   };
 }
 
-/** The client IP, however this request reached us. */
+/**
+ * The client IP as Vercel saw it. makobot.com is served straight from Vercel,
+ * NOT through Cloudflare, so a CF-Connecting-IP header can only have come from
+ * the caller and is never read: trusting it let any script pick a fresh "IP"
+ * per request and walk past every per-IP limit (audit 2026-12-10). Vercel sets
+ * x-real-ip and x-vercel-forwarded-for itself and overwrites any
+ * x-forwarded-for the client sent, so all three are Vercel's word; x-real-ip
+ * is read first. Every route that needs the visitor's address uses this.
+ */
 export function ipOf(request: Request): string | null {
-  return request.headers.get("cf-connecting-ip") ?? request.headers.get("x-real-ip") ?? request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null;
+  const h = request.headers;
+  const pick = (v: string | null) => v?.split(",")[0]?.trim() || null;
+  const ip = pick(h.get("x-real-ip")) ?? pick(h.get("x-vercel-forwarded-for")) ?? pick(h.get("x-forwarded-for"));
+  return ip ? ip.slice(0, 100) : null;
 }
 
 /** Best-effort client identity behind Vercel's proxy. */

@@ -27,17 +27,17 @@ ${AVAILABILITY_LINE}
 
 ## Key URLs
 
-- Home: https://makobot.com
-- How it compares: https://makobot.com/compare
-- Request an invitation: email support@makobot.com (details at https://makobot.com/get-key)
-- Contact and support: https://makobot.com/contact
-- Privacy: https://makobot.com/privacy
-- Terms: https://makobot.com/terms
+- Home: https://www.makobot.com
+- How it compares: https://www.makobot.com/compare
+- Request an invitation: email support@makobot.com (details at https://www.makobot.com/get-key)
+- Contact and support: https://www.makobot.com/contact
+- Privacy: https://www.makobot.com/privacy
+- Terms: https://www.makobot.com/terms
 
 ## Detail
 
-- Long-form description and reference: https://makobot.com/llms-full.txt
-- Sitemap: https://makobot.com/sitemap.xml
+- Long-form description and reference: https://www.makobot.com/llms-full.txt
+- Sitemap: https://www.makobot.com/sitemap.xml
 `;
 }
 
@@ -85,10 +85,10 @@ ${AVAILABILITY_LINE}
 
 - Mailbox passwords are encrypted with Windows Data Protection. They are never written in the clear, never logged, and never sent to the screen.
 - API keys, tokens, connection strings and similar secrets are scrubbed before anything is written to memory, saved to a transcript, or shown to a second AI.
-- Updates are downloaded, then checked for a valid Authenticode signature issued to Mako Logics LLC, then run. An unsigned file or one signed by anyone else is refused.
+- The makobot.com site serves as the source for downloads. Before a specific update can execute, its fingerprint needs to align with the one listed in the signed check-in answer. Additionally, it requires a valid Authenticode signature that was issued to Mako Logics LLC.
 - It will not fetch addresses inside the user's own network (routers, NAS, private ranges) even if a page or an email tries to steer it there.
 - Every send, reply, forward and delete is protected at the code level. Trust modes can auto-approve reads, never those.
-- A remote off switch lets Mako Logics pause unattended work on a specific build if it ever misbehaves. It fails open, so a network outage never stops the app.
+- Mako Logics controls the invitations, including the ability to disable them. Every time a new version gets approved, each copy is required to install the update. Each invited copy checks in with makobot.com every 15 minutes. If a copy loses contact with makobot.com, it continues running for up to 14 days. This ensures that brief network issues do not halt operations.
 
 ## Built to keep running
 
@@ -107,13 +107,13 @@ ${AVAILABILITY_LINE}
 
 ## Privacy in one paragraph
 
-Files, mailbox passwords and voice recordings stay on the user's computer. Text the assistant reads or writes (chats, and any mail, calendar or memory it looks at to answer) goes to Anthropic under the user's own Anthropic API key, including a few background jobs MakoBot runs itself (a memory review after a chat, a daily look back over its notes that can be switched off, a daily self-check); Mako Logics never receives it. The app contacts makobot.com to activate a license key and to check service status, GitHub to look for signed updates (direct download only), the npm registry every few hours to download a newer signed Claude engine from Anthropic so new Claude models arrive without a MakoBot update (direct download only, nothing about the user is sent), Microsoft's speech service to produce its voice when the voice is switched on, and Hugging Face once to download the local speech and search models. Any extras like a second-opinion AI or image generation wait until the user asks for them, relying on the user's own keys or ChatGPT sign-in once secrets are scrubbed. The website keeps the email address of anyone who asks to be told when MakoBot is back, the accounts and license keys issued before it went offline, and basic page-view counts, all in its own database. See https://makobot.com/privacy.
+Files, mailbox passwords and voice recordings stay on the user's computer. Text the assistant reads or writes (chats, and any mail, calendar or memory it looks at to answer) goes to Anthropic under the user's own Anthropic API key, including a few background jobs MakoBot runs itself (a memory review after a chat, a daily look back over its notes that can be switched off, a daily self-check); Mako Logics never receives it. MakoBot reaches out to makobot.com on a 15-minute schedule. During these check-ins, it transmits its invitation key, a random installation ID, and the current build number while pulling down any necessary updates. The app also connects to the npm registry every few hours to fetch a newer signed Claude engine from Anthropic. This process ensures that new Claude models become available even if you have not updated MakoBot itself, and no user data is included in these requests. When the voice feature is active, it interfaces with Microsoft's speech service to generate audio. Finally, it contacts Hugging Face a single time to download the local models used for speech and search. Any extras like a second-opinion AI or image generation wait until the user asks for them, relying on the user's own keys or ChatGPT sign-in once secrets are scrubbed. The makobot.com site maintains a database containing specific records. This includes the details for every invitation and the check-ins made by each invited copy. It also holds the email addresses of people who requested notification when MakoBot returned. Additionally, the database stores website accounts and license keys that were issued before MakoBot switched to an invitation-only model, along with basic page-view counts. See https://www.makobot.com/privacy.
 
 ## Distribution
 
 - Website hosting: Vercel. DNS: Cloudflare.
 - Availability: Access is limited to those who receive a direct invite. You will not find the app on the Microsoft Store or available for public download. If you are interested, send an email to support@makobot.com to request an invitation.
-- Contact and support: https://makobot.com/contact, or support@makobot.com.
+- Contact and support: https://www.makobot.com/contact, or support@makobot.com.
 - Product line: MakoBot and PixelCopy ship under the MakoBytes brand of Mako Logics LLC.
 
 ## What it is not
@@ -124,25 +124,27 @@ Files, mailbox passwords and voice recordings stay on the user's computer. Text 
 
 ## Source of truth
 
-If anything in this document conflicts with the live site, the live site is authoritative. Sitemap: https://makobot.com/sitemap.xml. Robots: https://makobot.com/robots.txt.
+If anything in this document conflicts with the live site, the live site is authoritative. Sitemap: https://www.makobot.com/sitemap.xml. Robots: https://www.makobot.com/robots.txt.
 `;
 }
 
 /**
  * Practical answers the support chat needs that the marketing pages do not
  * carry: where things are, what to do when something is stuck. Every line
- * is a fact about the shipping build, checked 2026-09-06.
+ * is a fact about the shipping build, checked 2026-09-06 (invitations,
+ * check-ins and required updates re-checked 2026-12-10).
  */
 export const SUPPORT_FACTS = `
 ## Getting it and installing it
 
 - Getting the app: MakoBot operates on an invitation-only basis. You will not find it available for download at makobot.com, nor is it listed on the Microsoft Store. If you are interested in gaining access, send an email to support@makobot.com explaining how you plan to use the tool. Upon invitation, we provide a unique download link for each user. There is no public release date; do not promise one.
-- The license key is free and does not expire. It is entered once, inside the app, when it first asks. The same key works on more than one of the user's own computers.
+- When someone is invited, they receive two things: a unique key beginning with MKI- and a private download link. You type the key into the app just once during your very first launch. That single invitation authorizes up to three of the user's own computers. If you try to activate a fourth machine, the system will reject it unless our support team manually shifts the invitation over there. There is no cost to the key and it will not expire, though Mako Logics retains the ability to turn an invitation off.
 - Requirements: Windows 10 or 11, 64-bit. An internet connection for Claude. An Anthropic API key with credit on its account, which the user creates at https://console.anthropic.com/settings/keys (credit is added under Billing there). Anthropic bills that account for what MakoBot uses. A Claude Pro or Max plan does not include API use, so it cannot stand in for a key. MakoBot does not sell, resell or include a key.
 - Connecting the brain: paste the key on the welcome screen the first time MakoBot opens, or later in Settings, then Brain. MakoBot sends Anthropic a one-word test message with it before saving, and stores it encrypted with Windows data protection. Until a key is added the app opens and shows its screens but cannot answer.
 - If you want the second opinion to run on your own ChatGPT Plus or Pro subscription rather than an OpenAI API key, you can use Sign in with ChatGPT. Find the option under Settings, Brain and click Continue with ChatGPT to activate it. Keep in mind that this setup does not swap out your Anthropic API key, which MakoBot still requires to generate its own answers.
 - "It says it needs an API key" or "out of credit": the key is missing, was copied incompletely, or its Anthropic account has no credit. Check Billing at console.anthropic.com, then paste the key again in Settings, Brain.
-- Updates: no public updates are being published right now, so a copy that is already installed stays on the build it has. When updates resume, the app downloads each one, checks its digital signature (it must be signed by Mako Logics LLC), and only then runs it. The build number is shown at the bottom of the app's Settings.
+- Updates: When Mako Logics approves a newer build, every invited copy is required to install it. Newer versions handle the download and installation process on their own, while older ones display an Install button. In the meantime, MakoBot will not answer chats and will not perform any background tasks. Before running, every update must be digitally signed by Mako Logics LLC and is verified against the fingerprint found in the signed check-in. You can find the current build number at the bottom of the app's Settings screen.
+- Check-ins: Invited copies connect to makobot.com at startup and then again every 15 minutes. If the software fails to reach makobot.com for 14 days, it halts operation until a connection is re-established. Issues involving paused status, invalid keys, or usage on too many devices require human attention rather than chat support.
 - Quitting: MakoBot keeps running in the background when its window is closed. To exit fully, right-click its icon in the Windows system tray (bottom right, near the clock) and choose Quit. It never shuts itself down.
 - Uninstalling: Windows Settings, Apps, Installed apps, MakoBot, Uninstall. The memory folder is left in place on purpose so nothing is lost; the user can delete it by hand if they want it gone.
 
@@ -151,7 +153,7 @@ export const SUPPORT_FACTS = `
 - Memory (the brain file, project context files, transcripts): the MakoBot\\Memory folder inside the user's Local AppData folder (paste %LOCALAPPDATA%\\MakoBot\\Memory into the File Explorer address bar).
 - Nightly backups: the MakoBot\\Backups folder inside Local AppData (paste %LOCALAPPDATA%\\MakoBot\\Backups into File Explorer), unless the user chose another folder in Settings. They are plain files unless a backup passphrase is set.
 - Settings and the app log: the MakoBot folder inside Roaming AppData (paste %APPDATA%\\MakoBot into File Explorer). The log file is makobot-shell.log. When something goes wrong, the last lines of that file usually say what.
-- Nothing is stored on a Mako Logics server. If the user moves to a new computer they copy the Memory folder across.
+- Mako Logics servers do not keep your chats, mail, or Memory. When you switch to a new computer, you simply transfer the Memory folder over.
 
 ## Email accounts
 
@@ -168,7 +170,7 @@ export const SUPPORT_FACTS = `
 ## When something is wrong
 
 - A bug, a crash, an update that will not install, a mailbox that stops syncing, a lost key, or anything about the user's own data: hand off to a person. The log file named above and the build number help a lot.
-- Support email: support@makobot.com, or the contact page at https://makobot.com/contact. A person answers, usually the same day.
+- Support email: support@makobot.com, or the contact page at https://www.makobot.com/contact. A person answers, usually the same day.
 
 ## Microsoft Store
 

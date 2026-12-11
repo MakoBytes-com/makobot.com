@@ -10,6 +10,7 @@ import {
   listInvites,
   reissueInvite,
   removeInstall,
+  deleteInvite,
   setAllOff,
   setInviteStatus,
   setMinBuild,
@@ -76,6 +77,13 @@ export async function POST(req: NextRequest) {
       case "on":
         await setInviteStatus(id, "active", null);
         return NextResponse.json({ ok: true });
+      case "delete": {
+        // Only a switched-off invitation, so a live one is never erased by a mis-click.
+        const done = await deleteInvite(id);
+        if (done === "missing") return NextResponse.json({ error: "No such invitation." }, { status: 404 });
+        if (done === "active") return NextResponse.json({ error: "Switch the invitation off first, then delete it." }, { status: 400 });
+        return NextResponse.json({ ok: true });
+      }
       case "removeInstall":
         await removeInstall(id, Number(body.installRowId));
         return NextResponse.json({ ok: true });

@@ -65,3 +65,7 @@ next-env.d.ts
 
 # Claude working notes — personal, never public (the repo is public for the release feed)
 memory/
+
+# Supabase CLI link state. Never run the CLI here (see AGENTS.md: it would target the
+# shared project's public schema); this folder once pointed at another product.
+supabase/.temp/

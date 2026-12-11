@@ -35,6 +35,7 @@ export default function AdminKeysPage() {
   const [expandedKeyId, setExpandedKeyId] = useState<number | null>(null);
   const [downloadsByKey, setDownloadsByKey] = useState<Record<number, Download[]>>({});
   const [downloadsLoading, setDownloadsLoading] = useState<Record<number, boolean>>({});
+  const [error, setError] = useState("");
 
   useEffect(() => {
     fetch("/api/admin/keys")
@@ -43,15 +44,25 @@ export default function AdminKeysPage() {
       .finally(() => setLoading(false));
   }, []);
 
+  // The row changes only once the server has accepted the change, so a failed
+  // revoke can never show a key as revoked while it still works.
   async function updateKey(keyId: number, field: "status" | "tier", value: string) {
-    await fetch("/api/admin/keys", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ keyId, [field]: value }),
-    });
-    setKeys((prev) =>
-      prev.map((k) => (k.id === keyId ? { ...k, [field]: value } : k))
-    );
+    setError("");
+    try {
+      const res = await fetch("/api/admin/keys", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ keyId, [field]: value }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || `Could not change the key (HTTP ${res.status}). Nothing was changed.`);
+        return;
+      }
+      setKeys((prev) => prev.map((k) => (k.id === keyId ? { ...k, [field]: value } : k)));
+    } catch (e) {
+      setError((e as Error).message || "Could not change the key. Nothing was changed.");
+    }
   }
 
   async function toggleExpand(keyId: number) {
@@ -96,8 +107,14 @@ export default function AdminKeysPage() {
     <div>
       <div className="flex items-center justify-between mb-6">
         <h1 className="text-2xl font-bold">License Keys</h1>
-        <span className="text-sm text-[#777777]">{keys.length} total</span>
+        <span className="text-sm text-[#5e5e5e]">{keys.length} total</span>
       </div>
+
+      {error && (
+        <div role="alert" className="mb-6 rounded-lg border border-[#ffcaca] bg-[#fef2f2] px-4 py-3 text-sm text-[#a8232b]">
+          {error}
+        </div>
+      )}
 
       {/* Filters */}
       <div className="flex flex-wrap gap-4 mb-6">
@@ -106,7 +123,7 @@ export default function AdminKeysPage() {
           placeholder="Search keys, emails, names..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          className="flex-1 min-w-[200px] max-w-md bg-[#f8f9fb] border border-[#dbdbdb] rounded-lg px-4 py-3 text-sm text-[#333333] placeholder-[#999999] focus:outline-none focus:border-[#0061aa]"
+          className="flex-1 min-w-[200px] max-w-md bg-[#f8f9fb] border border-[#dbdbdb] rounded-lg px-4 py-3 text-sm text-[#333333] placeholder-[#666666] focus:outline-none focus:border-[#0061aa]"
         />
 
         <div className="flex gap-2">
@@ -117,7 +134,7 @@ export default function AdminKeysPage() {
               className={`px-4 py-2 rounded-lg text-sm transition-colors ${
                 filterStatus === s
                   ? "bg-[#0061aa] text-white"
-                  : "bg-[#f8f9fb] border border-[#dbdbdb] text-[#777777] hover:text-[#333333]"
+                  : "bg-[#f8f9fb] border border-[#dbdbdb] text-[#5e5e5e] hover:text-[#333333]"
               }`}
             >
               {s.charAt(0).toUpperCase() + s.slice(1)} ({statusCounts[s]})
@@ -137,13 +154,13 @@ export default function AdminKeysPage() {
       </div>
 
       {loading ? (
-        <p className="text-[#777777]">Loading keys...</p>
+        <p className="text-[#5e5e5e]">Loading keys...</p>
       ) : (
         <div className="bg-[#f8f9fb] rounded-xl border border-[#dbdbdb] overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="bg-[#ffffff] text-[#777777] text-xs uppercase tracking-wider">
+                <tr className="bg-[#ffffff] text-[#5e5e5e] text-xs uppercase tracking-wider">
                   <th className="w-8 px-2 py-3"></th>
                   <th className="text-left px-4 py-3 font-medium">Key</th>
                   <th className="text-left px-4 py-3 font-medium">User</th>
@@ -172,7 +189,7 @@ export default function AdminKeysPage() {
                           <button
                             onClick={() => toggleExpand(k.id)}
                             aria-label={isExpanded ? "Collapse downloads" : "Expand downloads"}
-                            className="w-6 h-6 inline-flex items-center justify-center rounded text-[#777777] hover:text-[#0061aa] hover:bg-[#dbdbdb]/50 transition-colors"
+                            className="w-6 h-6 inline-flex items-center justify-center rounded text-[#5e5e5e] hover:text-[#0061aa] hover:bg-[#dbdbdb]/50 transition-colors"
                           >
                             <svg
                               className={`w-4 h-4 transition-transform ${isExpanded ? "rotate-90" : ""}`}
@@ -190,7 +207,7 @@ export default function AdminKeysPage() {
                         </td>
                         <td className="px-4 py-3">
                           <p className="text-[#333333] text-sm">{k.name || "—"}</p>
-                          <p className="text-[#999999] text-xs">{k.email}</p>
+                          <p className="text-[#666666] text-xs">{k.email}</p>
                         </td>
                         <td className="px-4 py-3 text-center">
                           <select
@@ -222,7 +239,7 @@ export default function AdminKeysPage() {
                           {k.running_version ? (
                             <div>
                               <p className="text-[#333333] text-xs font-medium">{k.running_version}</p>
-                              <p className="text-[#999999] text-xs">
+                              <p className="text-[#666666] text-xs">
                                 {k.running_version_at ? new Date(k.running_version_at).toLocaleString() : ""}
                                 <span className="ml-2 text-[#0061aa]">· update ping</span>
                               </p>
@@ -230,20 +247,20 @@ export default function AdminKeysPage() {
                           ) : k.last_download_version ? (
                             <div>
                               <p className="text-[#333333] text-xs font-medium">{k.last_download_version}</p>
-                              <p className="text-[#999999] text-xs">
+                              <p className="text-[#666666] text-xs">
                                 {k.last_download_at ? new Date(k.last_download_at).toLocaleString() : ""}
                                 <span className="ml-2">· from last download</span>
                               </p>
                             </div>
                           ) : (
-                            <span className="text-[#999999] text-xs">Unknown</span>
+                            <span className="text-[#666666] text-xs">Unknown</span>
                           )}
                         </td>
                         <td className="px-4 py-3">
                           {k.last_download_version ? (
                             <div>
                               <p className="text-[#333333] text-xs font-medium">{k.last_download_version}</p>
-                              <p className="text-[#999999] text-xs">
+                              <p className="text-[#666666] text-xs">
                                 {k.last_download_at ? new Date(k.last_download_at).toLocaleString() : ""}
                                 {totalDownloads > 1 && (
                                   <span className="ml-2 text-[#0061aa]">· {totalDownloads} total</span>
@@ -251,10 +268,10 @@ export default function AdminKeysPage() {
                               </p>
                             </div>
                           ) : (
-                            <span className="text-[#999999] text-xs">Never</span>
+                            <span className="text-[#666666] text-xs">Never</span>
                           )}
                         </td>
-                        <td className="px-4 py-3 text-[#999999] text-xs">
+                        <td className="px-4 py-3 text-[#666666] text-xs">
                           {new Date(k.created_at).toLocaleDateString()}
                         </td>
                         <td className="px-4 py-3 text-center">
@@ -279,18 +296,18 @@ export default function AdminKeysPage() {
                         <tr className="bg-[#ffffff]/60">
                           <td colSpan={9} className="px-4 py-4">
                             <div className="ml-8">
-                              <h4 className="text-xs uppercase tracking-wider text-[#777777] font-medium mb-3">
+                              <h4 className="text-xs uppercase tracking-wider text-[#5e5e5e] font-medium mb-3">
                                 Download History · {k.email}
                               </h4>
                               {loadingRow ? (
-                                <p className="text-[#777777] text-sm">Loading downloads…</p>
+                                <p className="text-[#5e5e5e] text-sm">Loading downloads…</p>
                               ) : !downloads || downloads.length === 0 ? (
-                                <p className="text-[#999999] text-sm">No downloads yet.</p>
+                                <p className="text-[#666666] text-sm">No downloads yet.</p>
                               ) : (
                                 <div className="rounded-lg border border-[#dbdbdb]/70 overflow-hidden">
                                   <table className="w-full text-xs">
                                     <thead>
-                                      <tr className="bg-[#f8f9fb] text-[#777777]">
+                                      <tr className="bg-[#f8f9fb] text-[#5e5e5e]">
                                         <th className="text-left px-3 py-2 font-medium">Version</th>
                                         <th className="text-left px-3 py-2 font-medium">Date</th>
                                         <th className="text-left px-3 py-2 font-medium">IP</th>
@@ -303,13 +320,13 @@ export default function AdminKeysPage() {
                                           <td className="px-3 py-2 text-[#333333] font-medium">
                                             {d.version || "—"}
                                           </td>
-                                          <td className="px-3 py-2 text-[#777777]">
+                                          <td className="px-3 py-2 text-[#5e5e5e]">
                                             {new Date(d.created_at).toLocaleString()}
                                           </td>
-                                          <td className="px-3 py-2 text-[#999999] font-mono">
+                                          <td className="px-3 py-2 text-[#666666] font-mono">
                                             {d.ip || "—"}
                                           </td>
-                                          <td className="px-3 py-2 text-[#999999] max-w-md truncate" title={d.user_agent || ""}>
+                                          <td className="px-3 py-2 text-[#666666] max-w-md truncate" title={d.user_agent || ""}>
                                             {d.user_agent || "—"}
                                           </td>
                                         </tr>
@@ -327,7 +344,7 @@ export default function AdminKeysPage() {
                 })}
                 {filtered.length === 0 && (
                   <tr>
-                    <td colSpan={9} className="px-4 py-8 text-center text-[#999999]">
+                    <td colSpan={9} className="px-4 py-8 text-center text-[#666666]">
                       {search || filterStatus !== "all" ? "No keys match your filters" : "No keys issued yet"}
                     </td>
                   </tr>

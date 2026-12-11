@@ -21,7 +21,7 @@
 
   /* Neutrals */
   --color-ink: #333333;
-  --color-muted: #777777;
+  --color-muted: #5e5e5e;
   --color-cream: #f8f9fb;
   --color-border-soft: #dbdbdb;
 }
@@ -37,11 +37,11 @@
   --blue-hover: #004d88;
   --blue-glow: rgba(0, 97, 170, 0.12);
   --grey-secondary: #dbdbdb;
-  --grey-hover: #777777;
+  --grey-hover: #5e5e5e;
   --text-primary: #333333;
   --text-secondary: #555555;
-  --text-muted: #777777;
-  --text-dim: #999999;
+  --text-muted: #5e5e5e;
+  --text-dim: #666666;
   --green: #04bf6c;
   --red: #DC2626;
   --amber: #96c346;
@@ -289,4 +289,16 @@ html {
   color: white;
   background-color: #0061aa;
   white-space: nowrap;
+}
+
+/* Pause / Play for the hero loop (app/hero-video.tsx). Sits over the top-left
+   of the picture in both layouts, clear of the fixed nav, above the copy grid. */
+.hero-video-toggle {
+  position: absolute;
+  top: 92px;
+  left: 16px;
+  z-index: 2;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-video-toggle { display: none; }
 }

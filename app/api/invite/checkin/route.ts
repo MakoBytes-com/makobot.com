@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { rateLimit } from "@/lib/ratelimit";
+import { rateLimit, ipOf } from "@/lib/ratelimit";
 import { signPayload } from "@/lib/invite-sign";
 import {
   GRACE_DAYS,
@@ -31,7 +31,7 @@ import {
 const ID_RX = /^[A-Za-z0-9_-]{16,64}$/;
 
 export async function POST(req: NextRequest) {
-  const ip = (req.headers.get("x-forwarded-for")?.split(",")[0] || req.headers.get("x-real-ip") || "unknown").slice(0, 100);
+  const ip = ipOf(req) ?? "unknown";
   // One copy calls every 15 minutes; a person entering a key tries a few times.
   if (!rateLimit(`invite-checkin:${ip}`, 30, 60_000).ok) {
     return NextResponse.json({ error: "Too many requests" }, { status: 429 });
@@ -98,9 +98,9 @@ export async function POST(req: NextRequest) {
       // than this one that also meets the minimum. Withdrawing the newest build,
       // or setting the minimum past every approved one, must not strand anybody.
       const replacement = latestOut && (!sw.minBuild || latestOut.build >= sw.minBuild);
-      // 2026-12-10, Russell: "For future releases, I want to force the update.
-      // I don't want to give people the choice." So any newer approved build is
-      // required, not just offered. Copies from Build 473 on install it by
+      // 2026-12-10, owner decision: future releases are forced, with no
+      // choice offered. So any newer approved build is required, not just
+      // offered. Copies from Build 473 on install it by
       // themselves; older ones are held until their Install button is pressed.
       if (replacement) {
         status = "update_required";

@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAppVersionStatus, ensureAppVersionsTable } from "@/lib/db";
 import { latestPublicVersion } from "@/lib/build";
+import { signAppStatus, NONCE_RX, type Signed } from "@/lib/invite-sign";
+import { rateLimit, ipOf } from "@/lib/ratelimit";
 
 // Public, lightweight, cacheable endpoint MakoBot pings on startup + hourly.
 //
-// GET /api/app-status?version=2.0.0.103
+// GET /api/app-status?version=2.0.0.103&nonce=<fresh per request>
 //
 // Response shape (always 200, never an error — defensive client design):
 //   {
@@ -18,10 +20,20 @@ import { latestPublicVersion } from "@/lib/build";
 // 'unknown' = we don't have a row for this version. Default behavior in the
 // client should be to allow it (don't lock out users on a build we forgot
 // to register). Client logs the unknown response so we can backfill.
+//
+// SIGNED "blocked" (audit round 1b, 2026-12-11). MakoBot now pauses work only
+// on a "blocked" that carries `signed`: makobot.com's Ed25519 + ML-DSA-65
+// signatures (the invitation check-in's keys, lib/invite-sign.ts
+// signAppStatus) over { v: 1, kind: "app-status", version, nonce, status,
+// iat }. Without the nonce the copy sent, or without the signing keys on this
+// server, a "blocked" goes out unsigned and the app treats it as "unknown"
+// (fail open), so the kill switch only works with both in place.
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
-  const version = (searchParams.get("version") || "").trim();
+  const version = (searchParams.get("version") || "").trim().slice(0, 60);
+  const nonce = searchParams.get("nonce") || "";
+  const hasNonce = NONCE_RX.test(nonce);
 
   let row: Awaited<ReturnType<typeof getAppVersionStatus>> | null = null;
   // "latest" is the newest PUBLIC build approved at /admin/invites. It is never
@@ -52,13 +64,33 @@ export async function GET(request: NextRequest) {
     return res;
   }
 
-  return cacheableJson({
+  const status = row?.status ?? "unknown";
+  const body: Record<string, unknown> = {
     currentVersion: version || null,
-    status: row?.status ?? "unknown",
+    status,
     message: row?.message ?? null,
     latestVersion: latest,
     downloadUrl: "https://www.makobot.com/api/download",
-  });
+  };
+
+  // An answer carrying a nonce is unique to that request: never cache it.
+  if (!hasNonce) return cacheableJson(body);
+  if (status === "blocked" && version) {
+    // Signing is the only costly part (ML-DSA-65), so it is rate-limited per
+    // IP; a real copy asks once an hour.
+    if (rateLimit(`app-status-sign:${ipOf(request) ?? "unknown"}`, 30, 60_000).ok) {
+      try {
+        body.signed = signAppStatus({ version, nonce, status }) satisfies Signed;
+      } catch (err) {
+        // Keys missing or broken: the block goes out unsigned, which the app
+        // ignores. Loud, because it means the kill switch is not working.
+        console.error("[app-status] could not sign a BLOCKED answer; MakoBot will ignore it:", err);
+      }
+    }
+  }
+  const res = NextResponse.json(body);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
 }
 
 function cacheableJson(body: Record<string, unknown>) {

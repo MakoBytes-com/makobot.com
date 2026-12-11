@@ -168,6 +168,23 @@ export async function setInviteStatus(id: number, status: "active" | "off", reas
   await sql`UPDATE invites SET status = ${status}, off_reason = ${status === "off" ? reason : null} WHERE id = ${id}`;
 }
 
+/**
+ * Erase an invitation and (ON DELETE CASCADE) every computer record under it,
+ * for a person who asks us to delete what we hold. Only a switched-off one.
+ */
+export async function deleteInvite(id: number): Promise<"ok" | "missing" | "active"> {
+  await ensureInviteTables();
+  const sql = getDb();
+  return sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(7151, ${id})`;
+    const [row] = await tx`SELECT status FROM invites WHERE id = ${id}`;
+    if (!row) return "missing";
+    if (row.status === "active") return "active";
+    await tx`DELETE FROM invites WHERE id = ${id}`;
+    return "ok";
+  });
+}
+
 export async function removeInstall(inviteId: number, installRowId: number) {
   await ensureInviteTables();
   await getDb()`DELETE FROM invite_installs WHERE invite_id = ${inviteId} AND id = ${installRowId}`;

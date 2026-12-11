@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { rateLimit } from "@/lib/ratelimit";
+import { rateLimit, ipOf } from "@/lib/ratelimit";
 import { presignGet } from "@/lib/r2";
 import { getSwitches, inviteByLink, latestApprovedBuild, noteLinkUse } from "@/lib/invites";
 
@@ -9,7 +9,7 @@ import { getSwitches, inviteByLink, latestApprovedBuild, noteLinkUse } from "@/l
 // POST { token } -> { url, build } | { error }
 
 export async function POST(req: NextRequest) {
-  const ip = (req.headers.get("x-forwarded-for")?.split(",")[0] || req.headers.get("x-real-ip") || "unknown").slice(0, 100);
+  const ip = ipOf(req) ?? "unknown";
   if (!rateLimit(`invite-download:${ip}`, 10, 60_000).ok) return NextResponse.json({ error: "Too many tries. Wait a minute and try again." }, { status: 429 });
 
   const body = await req.json().catch(() => ({}));
