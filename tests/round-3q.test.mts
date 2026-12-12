@@ -140,7 +140,8 @@ test("3: only whole numbers, an explicit 0 or an empty field are accepted", () =
 });
 
 test("3: the page and the server both use it; nothing reads a typo as 0", () => {
-  const page = read("app/admin/invites/page.tsx");
+  // The invitation controls moved onto the one Users page (2026-12-11).
+  const page = read("app/admin/users/invitations.tsx");
   assert.match(page, /const build = parseMinBuild\(v\)/);
   assert.match(page, /if \(build === null\) \{/);
   assert.doesNotMatch(page, /Number\(v\) \|\| 0/);
