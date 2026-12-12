@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { ensureAppVersionsTable, registerAppVersion } from "@/lib/db";
+import { ensureAppVersionsTable, registerAppVersion, getAppVersionStatus } from "@/lib/db";
 import { readJsonFields } from "@/lib/request-guard";
+import { expireSupersededVersionsSafely, changedAnything } from "@/lib/version-expiry";
+import { sendNoticesSoon } from "@/lib/admin-notice";
 
 // Secret-gated version registration for the publish pipeline.
 //
@@ -46,7 +48,18 @@ export async function POST(req: NextRequest) {
 
     if (version.length > 50) return NextResponse.json({ error: "version is too long" }, { status: 400 });
     await ensureAppVersionsTable();
-    const status = await registerAppVersion(version, buildNumber);
+    const reg = await registerAppVersion(version, buildNumber);
+    let status = reg.status;
+    // A NEW release: builds with two newer releases expire (lib/version-expiry.ts).
+    // A retried registration is not a release, so it never re-blocks a build
+    // someone has marked OK since.
+    if (reg.created) {
+      const expired = await expireSupersededVersionsSafely(`build ${buildNumber} was published`);
+      if (changedAnything(expired)) sendNoticesSoon();
+      // This build may now be expired, by this run or by another release
+      // running at the same moment, so answer with its status as it is now.
+      status = String((await getAppVersionStatus(version))?.status ?? status);
+    }
     // Deliberately NOT refreshing the public build number here: this route is
     // called by PRIVATE publishes too, and the public site shows only builds
     // approved at /admin/invites (lib/build.ts).

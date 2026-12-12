@@ -342,9 +342,21 @@ export async function approveBuild(b: { build: number; objectKey: string; sha256
   `;
 }
 
+/**
+ * Taken by anything that changes which builds are released or withdrawn, so
+ * the automatic expiry (lib/version-expiry.ts) and a hand withdrawal take
+ * turns: otherwise expiry could decide from a picture where the newest
+ * approved build is still approved while a hand withdrawal of it commits,
+ * and between them leave no approved build to download (ChatGPT, 2026-12-11).
+ */
+export const BUILD_LIST_LOCK = "makobot.version-expiry";
+
 export async function withdrawBuild(build: number, notice?: NoticeInput): Promise<boolean> {
   await ensureInviteTables();
-  return withNotice(notice, async (tx) => (await tx`UPDATE invite_builds SET status = 'withdrawn' WHERE build = ${build} RETURNING build`).length > 0, (r) => r);
+  return withNotice(notice, async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext(${BUILD_LIST_LOCK}))`;
+    return (await tx`UPDATE invite_builds SET status = 'withdrawn' WHERE build = ${build} RETURNING build`).length > 0;
+  }, (r) => r);
 }
 
 export async function buildStatusOf(build: number): Promise<string | null> {

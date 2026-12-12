@@ -3,6 +3,7 @@ import { parseMinBuild, MIN_BUILD_ERROR } from "@/lib/min-build";
 import { auth } from "@/lib/auth";
 import { listUploadedBuilds } from "@/lib/r2";
 import { refreshShownBuild } from "@/lib/build";
+import { expireSupersededVersionsSafely, changedAnything } from "@/lib/version-expiry";
 import { badJsonBody, readJsonObject, refuseUnlessSameOriginJson } from "@/lib/request-guard";
 import { actorName, adminNotice, sendNoticesSoon } from "@/lib/admin-notice";
 import {
@@ -128,6 +129,8 @@ export async function POST(req: NextRequest) {
         const found = (await listUploadedBuilds()).find((b) => b.build === build);
         if (!found) return NextResponse.json({ error: `Build ${build} is not in storage.` }, { status: 404 });
         await approveBuild({ build, objectKey: found.objectKey, sha256: found.sha256, size: found.size, by: who.email });
+        // A new release: old builds on the Versions page with two newer releases expire (lib/version-expiry.ts).
+        if (changedAnything(await expireSupersededVersionsSafely(`public build ${build} was approved`))) sendNoticesSoon();
         // The public site shows the newest APPROVED public build (lib/build.ts).
         refreshShownBuild();
         return NextResponse.json({ ok: true });
