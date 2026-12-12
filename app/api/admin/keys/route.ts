@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { ensureUpdateEventsTable, getAllKeys, updateKeyStatus, updateKeyTier } from "@/lib/db";
 import { badJsonBody, badPaging, readJsonObject, readPaging, refuseUnlessSameOriginJson } from "@/lib/request-guard";
-import { isFreshSignIn, REAUTH_BODY } from "@/lib/fresh-sign-in";
 import { actorName, adminNotice, sendNoticesSoon } from "@/lib/admin-notice";
 
 export async function GET(req: NextRequest) {
@@ -45,9 +44,6 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "tier must be free or pro." }, { status: 400 });
   }
   if (status === undefined && tier === undefined) return NextResponse.json({ error: "Nothing to change." }, { status: 400 });
-  // Revoking a key stops that copy of MakoBot: a sign-in from the last 10
-  // minutes, and ALERT_EMAIL is told (audit round 3, Claude M2).
-  if (status === "revoked" && !isFreshSignIn(session.user.authAt)) return NextResponse.json(REAUTH_BODY, { status: 403 });
 
   // A revoke's notice is saved in the same transaction as the revoke (audit round 3j), then sent.
   const notice = status === "revoked" ? adminNotice({ actor: actorName(session.user), action: "Revoked a licence key", target: `key ${id}` }) : undefined;

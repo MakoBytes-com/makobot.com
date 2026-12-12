@@ -52,7 +52,7 @@ const services: Array<{ name: string; url: string; description: string; category
     name: "Microsoft Entra (sign-in app)",
     url: "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
     description:
-      "The \"makobot.com sign-in\" app registration behind Sign in with Microsoft: single-tenant, staff accounts only. Its client secret expires in December 2028; renew it there and replace AUTH_MICROSOFT_ENTRA_ID_SECRET in Vercel.",
+      "The \"makobot.com sign-in\" app registration behind Sign in with Microsoft: open to every Microsoft account (work, school or personal) for customers; only the owner's Mako Logics account (ADMIN_MICROSOFT_OID) gets into the admin area. Its client secret expires in December 2028; renew it there and replace AUTH_MICROSOFT_ENTRA_ID_SECRET in Vercel.",
     category: "Auth",
   },
   {

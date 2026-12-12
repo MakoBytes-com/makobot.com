@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { needsReauth, ReauthButton } from "../reauth";
+import { needsReauth, ReauthButton, REAUTH_MESSAGE } from "../reauth";
 import { outcomeUnknown, unknownOutcomeMessage, readAnswer, answerConfirms, answerError } from "@/lib/admin-outcome";
 
 interface AppVersion {
@@ -74,8 +74,10 @@ export default function AdminVersionsPage() {
         setError(unknownOutcomeMessage(what, answerError(res, data), reloaded));
         return false;
       }
-      setNeedReauth(needsReauth(res.status, data ?? {}));
-      setError(`${what} failed: ${answerError(res, data)}. Nothing was changed.`);
+      // A 403: the 12-hour admin sign-in has run out (app/admin/reauth.tsx).
+      const reauth = needsReauth(res.status);
+      setNeedReauth(reauth);
+      setError(reauth ? `${what}: ${REAUTH_MESSAGE}` : `${what} failed: ${answerError(res, data)}. Nothing was changed.`);
       return false;
     } catch (e) {
       // No answer: it may have been applied.

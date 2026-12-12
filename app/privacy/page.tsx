@@ -231,9 +231,10 @@ export default function PrivacyPage() {
           <section>
             <H>What the website collects</H>
             <p>
-              Anyone can sign in at makobot.com with Google or GitHub, and doing so creates a website account. Mako Logics staff can also sign in
-              with their Mako Logics Microsoft work account; that option accepts only accounts in the Mako Logics organization, and a Microsoft
-              address counts as proven only for a member of that organization (not a guest) on a Mako Logics domain. For the account we keep the
+              Anyone can sign in at makobot.com with Google, GitHub or a Microsoft account (work, school or personal), and doing so creates a
+              website account. A Microsoft address counts as proven only for a member of the Mako Logics organization (not a guest) on a Mako
+              Logics domain. Only the site owner&apos;s Mako Logics Microsoft account can open the admin area, and that access ends 12 hours
+              after it signs in. For the account we keep the
               ID that Google, GitHub or Microsoft uses for your account there (it does not change, and it is how we recognise you), the email
               address the provider gives us and whether the provider proved that address is yours, your name, the link to your profile picture
               (Google and GitHub only; we take no picture from Microsoft) and, for GitHub, your username. If the
@@ -243,8 +244,8 @@ export default function PrivacyPage() {
               pressing Link also stores a one-time request that expires after 10 minutes. While you are signed in, a cookie holds, in encrypted form,
               your account number, your name and profile picture link, the method you signed in with, when you signed in, the email shown on the page,
               whether you are an administrator, and a counter that we change to sign out every session of an account when one of its sign-in methods
-              is unlinked, its administrator rights change, or you press &ldquo;Sign out everywhere&rdquo;. Linking or unlinking a sign-in method
-              needs a sign-in from the last 10 minutes. When a sign-in method is linked or unlinked, administrator rights change, or the account is
+              is unlinked, its administrator rights are taken away, or you press &ldquo;Sign out everywhere&rdquo;. Linking or unlinking a sign-in method
+              needs a sign-in from the last 10 minutes. When a sign-in method is linked or unlinked, or the account is
               signed out everywhere, we email the account&apos;s address to say so. We log each of these emails, noting the recipient address,
               subject line, timestamp, and delivery status. This allows us to resend any message that fails to arrive. Each record is erased one year
               after the email is delivered (one that failed is kept until we have dealt with it), and those for emails sent to your own address are removed as soon as your account is deleted. Our server logs note refused sign-ins and changes to sign-in

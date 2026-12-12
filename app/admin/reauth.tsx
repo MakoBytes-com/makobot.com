@@ -1,27 +1,32 @@
 "use client";
 
-import { signIn, useSession } from "next-auth/react";
+import { signIn } from "next-auth/react";
 import { authJsProviderId } from "../use-microsoft-signin";
 
 /**
- * True when an admin route refused because the sign-in is older than 10
- * minutes (lib/fresh-sign-in.ts REAUTH_BODY). Destructive admin actions
- * need a recent sign-in (audit round 3, Claude M2), like granting admin.
+ * The admin area opens only for the admin's Microsoft sign-in, for 12 hours
+ * after it (lib/microsoft-signin.ts ADMIN_SESSION_SECONDS, 2026-12-11). Every
+ * admin route answers 403 once that has run out, or when the session is no
+ * longer the admin's, and changes nothing. So a 403 here means: sign in with
+ * Microsoft again.
  */
-export function needsReauth(status: number, body: unknown): boolean {
-  return status === 403 && Boolean(body && typeof body === "object" && (body as { reauth?: unknown }).reauth === true);
+export function needsReauth(status: number): boolean {
+  return status === 403;
 }
 
-/** "Sign in again" with the method this session used, then back to `redirectTo`. */
+/** What a page says when an admin action was refused that way. */
+export const REAUTH_MESSAGE =
+  "Your admin sign-in has run out (it lasts 12 hours after you sign in with Microsoft). Nothing was changed. Sign in again, then press it again.";
+
+/** "Sign in with Microsoft" again, then back to `redirectTo`. */
 export function ReauthButton({ redirectTo, className }: { redirectTo: string; className?: string }) {
-  const { data: session } = useSession();
   return (
     <button
       type="button"
-      onClick={() => void signIn(authJsProviderId(session?.user?.signInProvider ?? "google"), { redirectTo })}
-      className={className ?? "ml-3 px-3 py-1 rounded-lg border border-[#a8232b]/40 font-semibold hover:bg-white"}
+      onClick={() => void signIn(authJsProviderId("microsoft"), { redirectTo })}
+      className={className ?? "ml-3 px-3 py-1 rounded-lg border border-[#a8232b]/40 font-semibold hover:bg-white focus:outline-2 focus:outline-offset-2 focus:outline-[#3a94d6]"}
     >
-      Sign in again
+      Sign in with Microsoft again
     </button>
   );
 }

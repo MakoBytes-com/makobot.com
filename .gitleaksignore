@@ -1,0 +1,2 @@
+# Fake value in an offline test (tests/round-3o.test.mts sets a made-up CRON_SECRET for a run that never reaches a server). Not a real secret.
+d80e435315fd7ed056a1010ee7186fc63dd15741:tests/round-3o.test.mts:generic-api-key:75

@@ -487,194 +487,26 @@ export async function findOrCreateUser(profile: {
   throw new Error("Could not pick a free username for this account.");
 }
 
-/**
- * OWNER_EMAILS promotion, bound to stable provider ids (audit rounds 1d-1f).
- *
- * The allowlist names emails, but an email alone is not proof (see
- * findOrCreateUser). So the first time an allowlisted email arrives with an
- * email the provider proves is current (emailTrusted: a Gmail address, a
- * Google Workspace account whose "hd" is the email's domain, or a
- * GitHub-verified address), the provider identity behind it ("google:<sub>",
- * "github:<id>") is recorded in site_settings "owner_bindings". From then on
- * a sign-in is recognised as the owner's by that stable id (round 1f), not by
- * whatever email the provider reports that day, and only for the account the
- * identity is linked to. No identity is ever added later, not even one the
- * owner links in Sign-in methods (audit round 2, M3: a stolen session must
- * not be able to make itself a permanent owner); a different identity with
- * the owner's email is refused. An unproven email
- * NEVER creates the first binding,
- * even on an account that is already an admin (round 1e): such an account
- * keeps its admin flag (nothing here ever removes it), it just is not
- * re-asserted. Refusals are logged. Returns what happened, for the log and
- * the tests.
- */
-export type OwnerPromotion = "not-owner-email" | "bound" | "promoted" | "already-admin" | "refused-other-identity" | "refused-untrusted" | "email-mismatch";
-
 type AnySql = ReturnType<typeof getDb>;
 type Tx = postgres.TransactionSql<AnySql extends postgres.Sql<infer T> ? T : never>;
-type OwnerBindings = Record<string, string[]>;
 
 /**
- * owner_bindings (site_settings) holds, per OWNER_EMAILS address, the
- * identities that count as that owner. Audit round 2b (ChatGPT HIGH): ONLY
- * the identity that first bound the email (promoteOwnerIfBound's proven
- * first sign-in, always the first key) counts, plus any identity an admin
- * bound on purpose with `scripts/promote-admin.mjs <email> --bind
- * <provider>:<id>`, which also records it in "owner_bindings_explicit".
- * Before round 2 a method linked in Sign-in methods was appended here too;
- * any such extra key is ignored on read, logged once, and removed from the
- * stored row (an idempotent reconcile: the trimmed value written again is
- * the same value). (Production check 2026-12-11: no owner_bindings row
- * existed at all, so nothing was inherited.)
- *
- * "owner_bound_once" (audit round 2d, ChatGPT HIGH) is the permanent record
- * of every owner email that has EVER had a binding, kept apart from the
- * active list above. Unlinking an email's last bound identity empties its
- * active list but never this record, so the email does not go back to "never
- * bound": no identity can bind it automatically again, and a new owner
- * identity for it can only come from `promote-admin.mjs --bind`. Every read
- * of owner_bindings also adds any email it finds to this record (bindings
- * made before round 2d), an idempotent write.
+ * The site has ONE admin (2026-12-11): whoever just signed in with the
+ * admin's Microsoft account (lib/microsoft-signin.ts isAdminMicrosoftAccount
+ * decided that, from a validated ID token). Mirror it into users.is_admin so
+ * the database-side checks (deleteUser, account notices) agree: this account
+ * on, every other account off. is_admin never grants access by itself; the
+ * session's Microsoft sign-in does (lib/auth.ts). Other accounts whose flag
+ * changes get session_version bumped, so their sessions start over.
  */
-const loggedTrimmedOwnerEmails = new Set<string>();
-
-async function readBoundOnce(tx: Tx): Promise<string[]> {
-  const [row] = await tx`SELECT value FROM site_settings WHERE key = 'owner_bound_once'`;
-  try {
-    const v = row ? JSON.parse(String(row.value)) : [];
-    if (Array.isArray(v)) return v.filter((e): e is string => typeof e === "string");
-  } catch {
-    /* unreadable: rebuilt from the active bindings on the next read */
-  }
-  return [];
-}
-
-/** Add emails to owner_bound_once (never removes any). */
-async function markBoundOnce(tx: Tx, emails: string[]): Promise<void> {
-  if (emails.length === 0) return;
-  const once = await readBoundOnce(tx);
-  const missing = [...new Set(emails.map((e) => e.trim().toLowerCase()))].filter((e) => e && !once.includes(e));
-  if (missing.length === 0) return;
-  await tx`INSERT INTO site_settings (key, value, updated_at) VALUES ('owner_bound_once', ${JSON.stringify([...once, ...missing])}, NOW())
-           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`;
-}
-
-async function readExplicitOwnerKeys(tx: Tx): Promise<OwnerBindings> {
-  const [row] = await tx`SELECT value FROM site_settings WHERE key = 'owner_bindings_explicit'`;
-  try {
-    const v = row ? JSON.parse(String(row.value)) : {};
-    if (v && typeof v === "object" && !Array.isArray(v)) return v as OwnerBindings;
-  } catch {
-    /* unreadable: no explicit extras */
-  }
-  return {};
-}
-
-/** Read owner_bindings inside a transaction that holds the owner-bindings lock (trimmed, see above). */
-async function readOwnerBindings(tx: Tx): Promise<OwnerBindings> {
-  const [setting] = await tx`SELECT value FROM site_settings WHERE key = 'owner_bindings'`;
-  let raw: OwnerBindings = {};
-  try {
-    const v = setting ? JSON.parse(String(setting.value)) : {};
-    if (v && typeof v === "object" && !Array.isArray(v)) raw = v as OwnerBindings;
-  } catch {
-    /* unreadable: treated as no bindings, rewritten only by a proven sign-in */
-  }
-  const explicit = await readExplicitOwnerKeys(tx);
-  const out: OwnerBindings = {};
-  let trimmed = false;
-  for (const [email, keys] of Object.entries(raw)) {
-    if (!Array.isArray(keys) || keys.length === 0) {
-      trimmed = true;
-      continue;
-    }
-    const allowed = Array.isArray(explicit[email]) ? explicit[email] : [];
-    const kept = keys.filter((k, i) => typeof k === "string" && (i === 0 || allowed.includes(k)) && keys.indexOf(k) === i);
-    if (kept.length !== keys.length) {
-      trimmed = true;
-      if (!loggedTrimmedOwnerEmails.has(email)) {
-        loggedTrimmedOwnerEmails.add(email);
-        console.error(`[auth] owner_bindings: ignored ${keys.length - kept.length} identity key(s) for an owner email that were neither its first binding nor bound by promote-admin.mjs --bind; removed from the stored list.`);
-      }
-    }
-    if (kept.length) out[email] = kept;
-  }
-  if (trimmed && setting) {
-    await tx`UPDATE site_settings SET value = ${JSON.stringify(out)}, updated_at = NOW() WHERE key = 'owner_bindings'`;
-  }
-  await markBoundOnce(tx, Object.keys(out));
-  return out;
-}
-
-async function saveOwnerBindings(tx: Tx, bindings: OwnerBindings, userId: number) {
-  await tx`INSERT INTO site_settings (key, value, updated_at, updated_by) VALUES ('owner_bindings', ${JSON.stringify(bindings)}, NOW(), ${userId})
-           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW(), updated_by = EXCLUDED.updated_by`;
-}
-
-export async function promoteOwnerIfBound(a: {
-  ownerEmails: string[];
-  email: string;
-  provider: SignInProvider;
-  accountId: string;
-  userId: number;
-  emailTrusted: boolean;
-}): Promise<OwnerPromotion> {
-  const providerEmail = (a.email || "").trim().toLowerCase();
-  const key = `${a.provider}:${a.accountId}`;
+export async function makeSoleAdmin(userId: number): Promise<void> {
+  if (!Number.isInteger(userId) || userId <= 0) return;
   const sql = getDb();
-  await ensureSettingsTable();
-  return sql.begin(async (tx) => {
-    await tx`SELECT pg_advisory_xact_lock(hashtext('makobot.owner-bindings'))`;
-    const [user] = await tx`SELECT id, email, google_id, is_admin FROM users WHERE id = ${a.userId}`;
-    if (!user) return "email-mismatch" as const;
-    const bindings = await readOwnerBindings(tx);
-
-    // 1. Already bound (round 1f): found by the stable id, whatever email the
-    //    provider reports today. The identity must really be this account's.
-    const boundTo = Object.keys(bindings).find((e) => Array.isArray(bindings[e]) && bindings[e].includes(key));
-    if (boundTo) {
-      if (!a.ownerEmails.includes(boundTo)) return "not-owner-email" as const; // taken off the allowlist
-      const mine = (await methodsOf(tx, a.userId, String(user.google_id))).some((m) => `${m.provider}:${m.accountId}` === key);
-      if (!mine) {
-        console.error(`[auth] REFUSED owner promotion: ${key} is bound to an owner but is not linked to user ${a.userId}.`);
-        return "refused-other-identity" as const;
-      }
-      if (user.is_admin) return "already-admin" as const;
-      await tx`UPDATE users SET is_admin = TRUE, session_version = session_version + 1 WHERE id = ${a.userId}`;
-      console.error(`[auth] owner re-promoted: user ${a.userId} via bound ${key}.`);
-      return "promoted" as const;
-    }
-
-    // 2. Not bound. Only an allowlisted email can start a binding, and only
-    //    once: an owner email that already has bindings takes no new
-    //    identities, not even ones linked in Sign-in methods (audit round 2,
-    //    M3). A linked method still signs in to the account, with whatever
-    //    rights the account has; it just never promotes it.
-    if (!a.ownerEmails.includes(providerEmail)) return "not-owner-email" as const;
-    if (Array.isArray(bindings[providerEmail]) && bindings[providerEmail].length) {
-      console.error(`[auth] no owner promotion: ${key} is not an identity recorded for this owner email (user ${a.userId}); the admin flag is left as it is.`);
-      return "refused-other-identity" as const;
-    }
-    // Bound before, its bound identities since unlinked (round 2d): never
-    // re-opened for an automatic binding. promote-admin.mjs --bind only.
-    if ((await readBoundOnce(tx)).includes(providerEmail)) {
-      console.error(`[auth] no owner promotion: this owner email was bound before and its bound identity was unlinked; ${key} (user ${a.userId}) can only become an owner identity through scripts/promote-admin.mjs --bind. The admin flag is left as it is.`);
-      return "refused-other-identity" as const;
-    }
-    // 3. The FIRST binding needs the provider's proof of the email, and the
-    //    account must be the one holding that (proven) email.
-    if (!a.emailTrusted) {
-      console.error(`[auth] REFUSED owner binding for user ${a.userId}: the first sign-in for this owner email must prove the email (${key}); admin flag left as it is.`);
-      return "refused-untrusted" as const;
-    }
-    if (String(user.email).toLowerCase() !== providerEmail) return "email-mismatch" as const;
-    bindings[providerEmail] = [key];
-    await saveOwnerBindings(tx, bindings, a.userId);
-    await markBoundOnce(tx, [providerEmail]);
-    if (user.is_admin) return "bound" as const;
-    await tx`UPDATE users SET is_admin = TRUE, session_version = session_version + 1 WHERE id = ${a.userId}`;
-    return "promoted" as const;
-  }) as Promise<OwnerPromotion>;
+  await sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext('makobot.admin-membership'))`;
+    await tx`UPDATE users SET is_admin = FALSE, session_version = session_version + 1 WHERE is_admin = TRUE AND id <> ${userId}`;
+    await tx`UPDATE users SET is_admin = TRUE WHERE id = ${userId} AND is_admin IS DISTINCT FROM TRUE`;
+  });
 }
 
 /** The users.id a provider identity belongs to, or null (also null before the migration, after the legacy check). */
@@ -824,12 +656,8 @@ export type LinkOutcome = "linked" | "already" | "taken" | "no-account";
  * the provider's email says. An identity that already belongs to ANOTHER
  * account is never moved: "taken".
  *
- * A linked identity NEVER joins owner_bindings (audit round 2, M3): a copied
- * session cookie could otherwise link the attacker's own Google or GitHub to
- * an owner account and be re-promoted to admin on every later sign-in, even
- * after a demotion. The owner identities stay exactly what the first proven
- * owner sign-in (promoteOwnerIfBound) and scripts/promote-admin.mjs set.
- * Linking also needs a sign-in from the last 10 minutes and emails the
+ * A linked identity never grants admin: admin comes only from the admin's
+ * Microsoft sign-in (lib/microsoft-signin.ts, 2026-12-11). Linking also needs a sign-in from the last 10 minutes and emails the
  * account (app/api/account/sign-in-methods, lib/account-notice.ts).
  */
 export async function linkIdentityToUser(a: {
@@ -843,8 +671,8 @@ export async function linkIdentityToUser(a: {
   // The account's notice is saved in the same transaction as the link (round 3l).
   await ensureNotificationOutboxTable();
   return sql.begin(async (tx) => {
-    // Same lock as unlink and owner promotion: a link and an unlink of the
-    // same account are applied one after the other.
+    // Same lock as unlink: a link and an unlink of the same account are
+    // applied one after the other.
     await tx`SELECT pg_advisory_xact_lock(hashtext('makobot.owner-bindings'))`;
     const [user] = await tx`SELECT id FROM users WHERE id = ${a.userId} FOR UPDATE`;
     if (!user) return "no-account" as const;
@@ -869,14 +697,12 @@ export type UnlinkOutcome = "unlinked" | "last" | "not-found";
 
 /**
  * Remove one sign-in method from `userId`, only while at least one other
- * remains. Also drops it from owner_bindings (the email stays in
- * owner_bound_once, so it is never open to an automatic binding again). If it was the identity the
+ * remains. If it was the identity the
  * account was created with, users.google_id is given a placeholder so the
  * old fallback lookup cannot find it either.
  */
 export async function unlinkIdentity(userId: number, provider: SignInProvider, accountId: string): Promise<UnlinkOutcome> {
   const sql = getDb();
-  await ensureSettingsTable();
   // The account's notice is saved in the same transaction as the unlink (round 3l).
   await ensureNotificationOutboxTable();
   const key = `${provider}:${accountId}`;
@@ -894,17 +720,6 @@ export async function unlinkIdentity(userId: number, provider: SignInProvider, a
     if (String(user.google_id) === legacyOauthId(provider, accountId)) {
       await tx`UPDATE users SET google_id = ${`unlinked-${userId}-${randomBytes(6).toString("hex")}`} WHERE id = ${userId}`;
     }
-    // Out of every owner binding it appears in (normally just this account's email).
-    const bindings = await readOwnerBindings(tx);
-    let changed = false;
-    for (const [ownerEmail, keys] of Object.entries(bindings)) {
-      if (!Array.isArray(keys) || !keys.includes(key)) continue;
-      const rest = keys.filter((k) => k !== key);
-      if (rest.length) bindings[ownerEmail] = rest;
-      else delete bindings[ownerEmail];
-      changed = true;
-    }
-    if (changed) await saveOwnerBindings(tx, bindings, userId);
     await queueAccountNoticesTx(tx as unknown as ReturnType<typeof getDb>, userId, { kind: "unlinked", provider });
     console.log(`[auth] UNLINKED ${key} from user ${userId}.`);
     return "unlinked" as const;
@@ -1012,31 +827,6 @@ export async function getUserCount() {
   return parseInt(rows[0].count as string);
 }
 
-export type PromoteResult = "ok" | "missing" | "not-admin";
-
-/**
- * Promote a user. Runs behind the same advisory lock as demoteAdmin and
- * deleteUser, and re-checks that the person doing it is still an admin
- * (audit round 2: a promotion racing a delete or a demotion is applied
- * strictly before or after it, never in between).
- */
-export async function setUserAdmin(userId: number, isAdmin: true, actorId: number, notice?: NoticeInput): Promise<PromoteResult> {
-  const sql = getDb();
-  // The owner's notice (round 3j) and the account's own (round 3l) are saved in the same transaction as the change.
-  await ensureNotificationOutboxTable();
-  return sql.begin(async (tx) => {
-    await tx`SELECT pg_advisory_xact_lock(hashtext('makobot.admin-membership'))`;
-    const [actor] = await tx`SELECT is_admin FROM users WHERE id = ${actorId}`;
-    if (!actor?.is_admin) return "not-admin" as const;
-    // Any change to admin rights signs out the account's existing sessions (round 1g).
-    const rows = await tx`UPDATE users SET is_admin = ${isAdmin}, session_version = session_version + 1 WHERE id = ${userId} RETURNING id`;
-    if (rows.length && notice) await insertNoticeTx(tx as unknown as ReturnType<typeof getDb>, notice);
-    // The owner hears of it from the admin-action notice when there is one (it names who did it).
-    if (rows.length) await queueAccountNoticesTx(tx as unknown as ReturnType<typeof getDb>, userId, { kind: "admin-granted" }, { ownerCopy: !notice });
-    return rows.length > 0 ? ("ok" as const) : ("missing" as const);
-  }) as Promise<PromoteResult>;
-}
-
 /**
  * "Sign out everywhere" (audit round 2, M3): every session of the account,
  * on every device, fails its next re-check (lib/session-check.ts), because
@@ -1052,40 +842,6 @@ export async function bumpSessionVersion(userId: number): Promise<boolean> {
     await queueAccountNoticesTx(tx as unknown as ReturnType<typeof getDb>, userId, { kind: "signed-out-everywhere" });
     return true;
   }) as Promise<boolean>;
-}
-
-export type DemoteResult = "ok" | "self" | "missing" | "last-admin" | "not-admin";
-
-/**
- * Remove admin rights, never from the caller and never from the last admin.
- * The count and the update run in one transaction behind a transaction-level
- * advisory lock, so two admins demoting each other at the same moment are
- * handled one after the other: the second sees one admin left and is refused
- * (audit round 1b). The lock is released at COMMIT, so it is safe behind
- * Supabase's transaction pooler.
- */
-export async function demoteAdmin(targetId: number, actorId: number, notice?: NoticeInput): Promise<DemoteResult> {
-  if (targetId === actorId) return "self";
-  const sql = getDb();
-  // The owner's notice (round 3j) and the account's own (round 3l) are saved in the same transaction as the change, and only when rights were removed.
-  await ensureNotificationOutboxTable();
-  return sql.begin(async (tx) => {
-    await tx`SELECT pg_advisory_xact_lock(hashtext('makobot.admin-membership'))`;
-    // Re-checked under the lock: an admin demoted a moment ago by someone
-    // else cannot go on to demote anyone.
-    const [actor] = await tx`SELECT is_admin FROM users WHERE id = ${actorId}`;
-    if (!actor?.is_admin) return "not-admin" as const;
-    const [target] = await tx`SELECT id, is_admin FROM users WHERE id = ${targetId}`;
-    if (!target) return "missing" as const;
-    if (!target.is_admin) return "ok" as const;
-    const [{ n }] = await tx`SELECT COUNT(*)::int AS n FROM users WHERE is_admin = TRUE`;
-    if (Number(n) <= 1) return "last-admin" as const;
-    // The demoted admin's existing sessions end now, not at their next sign-in (round 1g).
-    await tx`UPDATE users SET is_admin = FALSE, session_version = session_version + 1 WHERE id = ${targetId}`;
-    if (notice) await insertNoticeTx(tx as unknown as ReturnType<typeof getDb>, notice);
-    await queueAccountNoticesTx(tx as unknown as ReturnType<typeof getDb>, targetId, { kind: "admin-removed" }, { ownerCopy: !notice });
-    return "ok" as const;
-  }) as Promise<DemoteResult>;
 }
 
 /**
@@ -1110,7 +866,7 @@ export async function demoteAdmin(targetId: number, actorId: number, notice?: No
  */
 export type DeleteUserResult =
   | { ok: true; email: string; keysRevoked: number; downloadsDetached: number }
-  | { ok: false; reason: "missing" | "admin" | "not-admin" | "self" };
+  | { ok: false; reason: "missing" | "admin" | "self" };
 
 export async function deleteUser(userId: number, actorId: number, notice?: (keysRevoked: number) => NoticeInput): Promise<DeleteUserResult> {
   if (userId === actorId) return { ok: false, reason: "self" };
@@ -1119,13 +875,13 @@ export async function deleteUser(userId: number, actorId: number, notice?: (keys
   if (notice) await ensureNotificationOutboxTable();
 
   return sql.begin(async (tx) => {
-    // Admins are never deleted (demote first). Checked HERE, under the lock
-    // setUserAdmin and demoteAdmin take and with the row locked, not before
-    // the transaction (ChatGPT round 2, M3): a promotion that lands a moment
-    // earlier is seen, one that comes later waits and then finds no user.
+    // Who may delete is decided by the caller's admin SESSION (the admin's
+    // Microsoft sign-in, app/api/admin/users), not by users.is_admin, which
+    // is only a mirror (2026-12-11; ChatGPT review: a failed mirror update
+    // must not block the real admin). The admin account itself is never
+    // deleted: checked HERE, under the lock makeSoleAdmin takes and with the
+    // row locked, so an admin change landing a moment earlier is seen.
     await tx`SELECT pg_advisory_xact_lock(hashtext('makobot.admin-membership'))`;
-    const [actor] = await tx`SELECT is_admin FROM users WHERE id = ${actorId}`;
-    if (!actor?.is_admin) return { ok: false as const, reason: "not-admin" as const };
     const [target] = await tx`SELECT id, email, is_admin FROM users WHERE id = ${userId} FOR UPDATE`;
     if (!target) return { ok: false as const, reason: "missing" as const };
     if (target.is_admin) return { ok: false as const, reason: "admin" as const };

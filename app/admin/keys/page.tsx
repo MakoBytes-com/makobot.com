@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useState } from "react";
-import { needsReauth, ReauthButton } from "../reauth";
+import { needsReauth, ReauthButton, REAUTH_MESSAGE } from "../reauth";
 import { outcomeUnknown, unknownOutcomeMessage, readAnswer, answerConfirms, answerError } from "@/lib/admin-outcome";
 
 interface LicenseKey {
@@ -38,7 +38,7 @@ export default function AdminKeysPage() {
   const [downloadsByKey, setDownloadsByKey] = useState<Record<number, Download[]>>({});
   const [downloadsLoading, setDownloadsLoading] = useState<Record<number, boolean>>({});
   const [error, setError] = useState("");
-  // Revoking needs a sign-in from the last 10 minutes (audit round 3, Claude M2).
+  // A 403: the 12-hour admin sign-in has run out (app/admin/reauth.tsx).
   const [needReauth, setNeedReauth] = useState(false);
 
   // A failed load is said as such, never shown as "No keys issued yet" (ChatGPT round 2, L5).
@@ -97,8 +97,9 @@ export default function AdminKeysPage() {
         setError(unknownOutcomeMessage("Changing the key", answerError(res, data), reloaded));
         return;
       }
-      setNeedReauth(needsReauth(res.status, data ?? {}));
-      setError(`Could not change the key (${answerError(res, data)}). Nothing was changed.`);
+      const reauth = needsReauth(res.status);
+      setNeedReauth(reauth);
+      setError(reauth ? REAUTH_MESSAGE : `Could not change the key (${answerError(res, data)}). Nothing was changed.`);
     } catch (e) {
       // No answer: it may have been applied (round 3m).
       const reloaded = await load();

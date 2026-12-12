@@ -2,9 +2,7 @@
 import { Avatar } from "../../components";
 
 import { useCallback, useEffect, useState } from "react";
-import { signIn, useSession } from "next-auth/react";
-import { authJsProviderId } from "../../use-microsoft-signin";
-import { needsReauth, ReauthButton } from "../reauth";
+import { needsReauth, ReauthButton, REAUTH_MESSAGE } from "../reauth";
 import { outcomeUnknown, unknownOutcomeMessage, readAnswer, answerConfirms, answerError } from "@/lib/admin-outcome";
 
 interface User {
@@ -40,9 +38,8 @@ export default function AdminUsersPage() {
 
   // A failed load is said as such, never shown as "No users yet" (ChatGPT round 2, L5).
   const [loadError, setLoadError] = useState("");
-  // Granting admin needs a sign-in from the last 10 minutes (audit round 2, M3).
+  // A 403: the 12-hour admin sign-in has run out (app/admin/reauth.tsx).
   const [needReauth, setNeedReauth] = useState(false);
-  const { data: session } = useSession();
 
   // Also run again after a change whose outcome is unknown (round 3m), to show what is really in effect.
   // True only when the list was read from the server just now (round 3n).
@@ -97,39 +94,6 @@ export default function AdminUsersPage() {
     document.getElementById(`user-${wanted}`)?.scrollIntoView({ block: "center" });
   }, [users]);
 
-  // The row changes only once the server has accepted the change: a refused
-  // or failed request must never show access removed while it is still there.
-  async function toggleAdmin(userId: number, currentState: boolean) {
-    setError("");
-    setNotice("");
-    try {
-      const res = await fetch("/api/admin/users", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId, isAdmin: !currentState }),
-      });
-      const data = await readAnswer(res);
-      // The row changes only on an answer that says what is now in effect (round 3n).
-      if (res.ok && answerConfirms(data) && typeof data?.isAdmin === "boolean") {
-        setNeedReauth(false);
-        setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, is_admin: data.isAdmin === true } : u)));
-        return;
-      }
-      // A server error, or a 2xx whose body was lost (rounds 3m, 3n): unknown, reload.
-      if (res.ok || outcomeUnknown(res.status)) {
-        const reloaded = await load();
-        setError(unknownOutcomeMessage("Changing admin access", answerError(res, data), reloaded));
-        return;
-      }
-      setNeedReauth(res.status === 403 && data?.reauth === true);
-      setError(`Could not change admin access (${answerError(res, data)}). Nothing was changed.`);
-    } catch (e) {
-      // No answer: it may have been applied (round 3m).
-      const reloaded = await load();
-      setError(unknownOutcomeMessage("Changing admin access", (e as Error).message || "the network request failed", reloaded));
-    }
-  }
-
   function openDelete(user: User) {
     setConfirming(user);
     setTyped("");
@@ -166,9 +130,10 @@ export default function AdminUsersPage() {
         setError(unknownOutcomeMessage("Deleting the user", answerError(res, data), reloaded));
         return;
       }
-      // Deleting needs a sign-in from the last 10 minutes (audit round 3, Claude M2).
-      setNeedReauth(needsReauth(res.status, data ?? {}));
-      setError(data && typeof data.error === "string" ? data.error : "Could not delete this user.");
+      // A 403: the 12-hour admin sign-in has run out (app/admin/reauth.tsx).
+      const reauth = needsReauth(res.status);
+      setNeedReauth(reauth);
+      setError(reauth ? REAUTH_MESSAGE : data && typeof data.error === "string" ? data.error : "Could not delete this user.");
     } catch (e) {
       // No answer: it may have been deleted (round 3m).
       setConfirming(null);
@@ -212,15 +177,7 @@ export default function AdminUsersPage() {
       {error && !confirming && (
         <div role="alert" className="mb-6 rounded-lg border border-[#ffcaca] bg-[#fef2f2] px-4 py-3 text-sm text-[#a8232b]">
           {error}
-          {needReauth && (
-            <button
-              type="button"
-              onClick={() => void signIn(authJsProviderId(session?.user?.signInProvider ?? "google"), { redirectTo: "/admin/users" })}
-              className="ml-3 px-3 py-1 rounded-lg border border-[#a8232b]/40 font-semibold hover:bg-white"
-            >
-              Sign in again
-            </button>
-          )}
+          {needReauth && <ReauthButton redirectTo="/admin/users" />}
         </div>
       )}
 
@@ -262,16 +219,15 @@ export default function AdminUsersPage() {
                       <span className="text-[#10B981] font-mono">{user.download_count}</span>
                     </td>
                     <td className="px-4 py-3 text-center">
-                      <button
-                        onClick={() => toggleAdmin(user.id, user.is_admin)}
-                        className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
-                          user.is_admin
-                            ? "bg-[#0061aa]/20 text-[#0061aa] hover:bg-[#0061aa]/30"
-                            : "bg-[#e9e9e9] text-[#555555] hover:bg-[#d4d4d4] hover:text-[#333333]"
+                      {/* Read-only (2026-12-11): admin access comes only from the
+                          site owner's Microsoft sign-in, never from this page. */}
+                      <span
+                        className={`inline-block px-3 py-1 rounded-full text-xs font-medium ${
+                          user.is_admin ? "bg-[#0061aa]/20 text-[#0061aa]" : "bg-[#e9e9e9] text-[#555555]"
                         }`}
                       >
                         {user.is_admin ? "Admin" : "User"}
-                      </button>
+                      </span>
                     </td>
                     <td className="px-4 py-3 text-[#666666]">
                       {new Date(user.created_at).toLocaleDateString()}
@@ -280,7 +236,7 @@ export default function AdminUsersPage() {
                       {user.is_admin ? (
                         <span
                           className="text-xs text-[#666666]"
-                          title="Admins are protected. Switch them to User first, then delete."
+                          title="The admin account cannot be deleted."
                         >
                           protected
                         </span>

@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
-import { getAllUsers, getUserForAdmin, setUserAdmin, demoteAdmin, deleteUser } from "@/lib/db";
+import { getAllUsers, getUserForAdmin, deleteUser } from "@/lib/db";
 import { badJsonBody, badPaging, readJsonObject, readPaging, refuseUnlessSameOriginJson } from "@/lib/request-guard";
-import { isFreshSignIn, REAUTH_BODY } from "@/lib/fresh-sign-in";
 import { actorName, adminNotice, sendNoticesSoon } from "@/lib/admin-notice";
 
 export async function GET(req: NextRequest) {
@@ -37,48 +36,14 @@ export async function PATCH(req: NextRequest) {
   if (!session?.user?.isAdmin) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
-
-  const body = await readJsonObject(req);
-  if (!body) return badJsonBody();
-  const id = Number(body?.userId);
-  const isAdmin = body?.isAdmin;
-  if (!Number.isInteger(id) || id <= 0 || typeof isAdmin !== "boolean") {
-    return NextResponse.json({ error: "A valid userId and a true/false isAdmin are required." }, { status: 400 });
-  }
-
-  // The session carries the signed-in account's users.id (lib/auth.ts binds
-  // it at sign-in), so "who am I" never depends on an email lookup.
-  const meId = Number(session.user.id);
-  if (!Number.isInteger(meId) || meId <= 0) {
-    return NextResponse.json({ error: "Sign in again, then retry." }, { status: 403 });
-  }
-
-  if (!isAdmin) {
-    // Never demote yourself (you would lose /admin mid-session), and never
-    // remove the last admin (nobody could get back in until an OWNER_EMAILS
-    // sign-in re-promotes one). Checked and applied in one serialised
-    // transaction, so two admins demoting each other cannot both succeed.
-    // ALERT_EMAIL's notice is saved in the same transaction as the change (audit round 3j), then sent.
-    const result = await demoteAdmin(id, meId, adminNotice({ actor: actorName(session.user), action: "Removed a user's admin access", target: `user ${id}` }));
-    if (result === "self") return NextResponse.json({ error: "You can't remove your own admin access." }, { status: 400 });
-    if (result === "not-admin") return NextResponse.json({ error: "Your admin access was removed. Nothing was changed." }, { status: 403 });
-    if (result === "missing") return NextResponse.json({ error: "That user no longer exists." }, { status: 404 });
-    if (result === "last-admin") {
-      return NextResponse.json({ error: "That is the last admin. Make someone else an admin first." }, { status: 400 });
-    }
-    // ALERT_EMAIL's notice and the account's own were queued with the change (rounds 3j, 3l).
-    sendNoticesSoon();
-    return NextResponse.json({ ok: true, isAdmin: false });
-  }
-
-  // Granting admin needs a sign-in from the last 10 minutes (audit round 2,
-  // M3): a copied session cookie alone cannot make another account an admin.
-  if (!isFreshSignIn(session.user.authAt)) return NextResponse.json(REAUTH_BODY, { status: 403 });
-  const result = await setUserAdmin(id, true, meId, adminNotice({ actor: actorName(session.user), action: "Made a user an admin", target: `user ${id}` }));
-  if (result === "not-admin") return NextResponse.json({ error: "Your admin access was removed. Nothing was changed." }, { status: 403 });
-  if (result === "missing") return NextResponse.json({ error: "That user no longer exists." }, { status: 404 });
-  sendNoticesSoon();
-  return NextResponse.json({ ok: true, isAdmin });
+  // Admin access can no longer be granted or removed here (2026-12-11):
+  // it comes only from the site owner's Microsoft sign-in
+  // (lib/microsoft-signin.ts ADMIN_MICROSOFT_OID), which also clears the flag
+  // on every other account (lib/db.ts makeSoleAdmin). Nothing is changed.
+  return NextResponse.json(
+    { error: "Admin access comes only from the site owner's Microsoft sign-in. It can't be changed here, and nothing was changed." },
+    { status: 409 },
+  );
 }
 
 export async function DELETE(req: NextRequest) {
@@ -97,9 +62,8 @@ export async function DELETE(req: NextRequest) {
   }
 
   // Guard 1: never delete the account you are signed in as. Deleting yourself
-  // ends your own session mid-request and, if you were the only admin, locks
-  // everyone out of /admin permanently — OWNER_EMAILS would re-promote on the
-  // next sign-in, but only after re-creating the account from scratch.
+  // ends your own session mid-request (the admin is whoever holds the admin
+  // Microsoft account, so the next sign-in would make a new account).
   const meId = Number(session.user.id);
   if (!Number.isInteger(meId) || meId <= 0 || meId === id) {
     return NextResponse.json(
@@ -108,12 +72,11 @@ export async function DELETE(req: NextRequest) {
     );
   }
 
-  // Deleting an account cannot be undone: it needs a sign-in from the last
-  // 10 minutes, like granting admin, and ALERT_EMAIL is told (audit round 3, Claude M2).
-  if (!isFreshSignIn(session.user.authAt)) return NextResponse.json(REAUTH_BODY, { status: 403 });
+  // Deleting an account cannot be undone: ALERT_EMAIL is told (audit round 3,
+  // Claude M2). The admin session itself lasts only 12 hours after the
+  // Microsoft sign-in (lib/microsoft-signin.ts).
 
-  // Guard 2: admins are protected. Demote first, then delete: removing
-  // another admin is a deliberate two-step rather than one mis-click.
+  // Guard 2: the admin account is protected.
   // Checked inside deleteUser's transaction, under the admin-membership lock
   // with the row locked, so a promotion racing this delete cannot slip in
   // between the check and the delete (ChatGPT round 2, M3).
@@ -125,10 +88,9 @@ export async function DELETE(req: NextRequest) {
     if (!r.ok) {
       if (r.reason === "missing") return NextResponse.json({ error: "That user no longer exists." }, { status: 404 });
       if (r.reason === "admin") {
-        return NextResponse.json({ error: "That user is an admin. Turn off their admin access first, then delete." }, { status: 400 });
+        return NextResponse.json({ error: "That account is the site's admin and can't be deleted." }, { status: 400 });
       }
-      if (r.reason === "self") return NextResponse.json({ error: "You can't delete the account you're signed in as." }, { status: 400 });
-      return NextResponse.json({ error: "Your admin access was removed. Nothing was changed." }, { status: 403 });
+      return NextResponse.json({ error: "You can't delete the account you're signed in as." }, { status: 400 });
     }
     sendNoticesSoon();
     return NextResponse.json({ ok: true, email: r.email, removed: { keysRevoked: r.keysRevoked, downloadsDetached: r.downloadsDetached } });
