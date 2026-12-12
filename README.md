@@ -33,36 +33,32 @@ show e.g. `DATABASE_URL=""` — that is expected, not corruption.
 | `NEXTAUTH_URL` / `AUTH_TRUST_HOST` | Canonical site URL for OAuth callbacks. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google sign-in. |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | GitHub sign-in. |
-| `OWNER_EMAILS` | **Admin lockout insurance — see below.** |
+| `AUTH_MICROSOFT_ENTRA_ID_ID` / `_SECRET` / `_ISSUER` | Sign in with Microsoft (Entra app "makobot.com sign-in"; issuer names the Mako Logics tenant). |
+| `ADMIN_MICROSOFT_OID` | **The one admin** — see below. |
 | `LICENSE_KEY_SECRET` | Signs issued license keys. |
 | `SETUP_KEY` | Guards `POST /api/admin/setup` (table creation). |
 | `CURRENT_BUILD` / `DOWNLOAD_URL` | Displayed build number and installer link. |
 
-### `OWNER_EMAILS` — don't skip this one
+### The admin: one account, one way in
 
-`/admin` is gated on `session.user.isAdmin`, which `lib/auth.ts` re-reads
-from the `users.is_admin` column on **every session refresh**. If that
-column is ever cleared — a bad migration, a stray `UPDATE`, a rebuilt
-table — the owner is locked out of the admin dashboard with no way back in
-through the UI, because `/api/admin/diagnostic` is itself admin-gated.
+Since 2026-12-11 the admin area opens for exactly one account: the site
+owner's Mako Logics Microsoft account, recognised by its Entra object id in
+`ADMIN_MICROSOFT_OID`. The check (`lib/microsoft-signin.ts`) reads the
+validated Microsoft ID token at sign-in: our tenant, a member (not a guest),
+that object id. Google, GitHub, email addresses and the `users.is_admin`
+column can never make anyone an admin; `is_admin` is only a mirror that the
+admin's sign-in sets on its own account and clears on every other.
 
-`OWNER_EMAILS` is the way back in: a comma-separated allowlist whose
-addresses get `is_admin = TRUE` re-asserted on every successful OAuth
-sign-in.
+Admin rights last **12 hours** after that Microsoft sign-in
+(`ADMIN_SESSION_SECONDS`); after that the person stays signed in as an
+ordinary user and the admin area offers "Sign in with Microsoft" again.
 
-```
-OWNER_EMAILS=someone@example.com,someone-else@example.com
-```
+Customers can sign in with Google, GitHub or any Microsoft account (the Entra
+app is `AzureADandPersonalMicrosoftAccount`).
 
-Two things to know:
-
-- It only takes effect on a deployment created **after** the variable was
-  added. Changing an env var does not affect deployments already running.
-- It fires on **sign-in**, not on an existing session. After setting it,
-  sign out and back in.
-
-Promotion runs only on a successful OAuth sign-in, never from a
-session-only callback, so a stolen session cannot use it to escalate.
+If the admin ever changes account, set `ADMIN_MICROSOFT_OID` to the new
+object id and redeploy; existing admin sessions lose admin on their next
+request. With it unset, nobody is an admin.
 
 ## Learn More
 

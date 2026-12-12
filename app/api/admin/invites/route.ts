@@ -4,7 +4,6 @@ import { auth } from "@/lib/auth";
 import { listUploadedBuilds } from "@/lib/r2";
 import { refreshShownBuild } from "@/lib/build";
 import { badJsonBody, readJsonObject, refuseUnlessSameOriginJson } from "@/lib/request-guard";
-import { isFreshSignIn, REAUTH_BODY } from "@/lib/fresh-sign-in";
 import { actorName, adminNotice, sendNoticesSoon } from "@/lib/admin-notice";
 import {
   approveBuild,
@@ -35,31 +34,8 @@ async function admin() {
   return {
     userId: session.user.id ? Number(session.user.id) : null,
     email: session.user.email || null,
-    authAt: session.user.authAt,
     actor: actorName(session.user),
   };
-}
-
-/**
- * Actions that cut someone off or cannot be undone (audit round 3, Claude
- * M2): they need a sign-in from the last 10 minutes, like granting admin, and
- * ALERT_EMAIL is told about each. Switching things back ON, creating,
- * approving a build and switching all invitations back on do not.
- */
-function cutsOff(body: Record<string, unknown>): boolean {
-  switch (body.action) {
-    case "reissue":
-    case "off":
-    case "delete":
-    case "removeInstall":
-    case "minBuild":
-    case "withdrawBuild":
-      return true;
-    case "allOff":
-      return Boolean(body.on);
-    default:
-      return false;
-  }
 }
 
 export async function GET() {
@@ -90,7 +66,6 @@ export async function POST(req: NextRequest) {
   if (!who) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   const body = await readJsonObject(req);
   if (!body) return badJsonBody();
-  if (cutsOff(body) && !isFreshSignIn(who.authAt)) return NextResponse.json(REAUTH_BODY, { status: 403 });
   const id = Number(body.id);
   // An admin's notice is passed INTO the action's own write, which saves it in
   // the same transaction (audit round 3j): it exists exactly when the action

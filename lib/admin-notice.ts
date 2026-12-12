@@ -5,10 +5,10 @@
  * Deleting an account, revoking a licence key, re-issuing, switching off or
  * deleting an invitation, switching every invitation off, removing a
  * computer from an invitation, raising the lowest allowed build,
- * withdrawing an approved build and blocking a build all need a sign-in from
- * the last 10 minutes (lib/fresh-sign-in.ts), like granting admin, and each
- * one emails ALERT_EMAIL (who did it, what, to what, when), so an action
- * taken with a stolen session cookie does not go unnoticed.
+ * withdrawing an approved build and blocking a build each email ALERT_EMAIL
+ * (who did it, what, to what, when), so an action taken with a stolen
+ * session cookie does not go unnoticed. (Since 2026-12-11 the admin session
+ * itself lasts only 12 hours after the Microsoft sign-in, lib/microsoft-signin.ts.)
  *
  * Audit round 3j: the notice is no longer a one-off send whose failure was
  * only logged. `adminNotice()` builds an outbox row (lib/outbox.ts) that the
