@@ -156,11 +156,20 @@ export default function AdminVersionsPage() {
         Each row is a published MakoBot build. Flip a row to{" "}
         <span className="text-[#F59E0B] font-mono">DEPRECATED</span> to show a
         soft yellow banner to users on that build (recommend they update). Flip
-        to <span className="text-[#DC2626] font-mono">BLOCKED</span> to hard-stop
-        the app on that build — users see a modal forcing them to upgrade. The
+        to <span className="text-[#DC2626] font-mono">BLOCKED</span> to pause that
+        build&rsquo;s background work (memory capture, sync, Dreams) and tell users to
+        update; chat and their memory keep working, the app never shuts itself down. The
         desktop client polls this every hour, so changes propagate within ~60 minutes.
         Use BLOCKED only for genuinely dangerous bugs (memory leaks, data corruption,
         security holes).
+      </p>
+      <p className="text-sm text-[#5e5e5e] -mt-3 mb-6 max-w-3xl">
+        <strong className="text-[#1d3554]">Builds expire on their own.</strong> Once two newer
+        releases are out (a build added here, or a public build approved on the Invitations
+        page), a build is set to <span className="text-[#DC2626] font-mono">BLOCKED</span> with
+        the message &ldquo;Expired&rdquo;, and an older public build on the Invitations page is
+        withdrawn (never the newest approved one). You get an email each time. Mark OK on an
+        expired build holds until the next release.
       </p>
 
       {error && (
