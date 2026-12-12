@@ -1,0 +1,37 @@
+# gitleaks configuration for makobot.com.
+#
+# The default rules apply everywhere, including every test. The ONE exception
+# is a short list of known-fake values that offline tests set so the code under
+# test sees its settings as "configured". They never reach a real service.
+#
+# Why values and not commit IDs: this used to live in .gitleaksignore as a
+# fingerprint pinned to commit d80e435. On 2026-12-11 ~8:51 PM CT master was
+# rewritten to remove a personal email address from public history, every
+# commit got a new ID, and the fingerprint stopped matching. The same fake
+# value then reddened every scan from that moment on, looking exactly like a
+# leak. A value-based allowlist survives any history rewrite.
+#
+# `condition = "AND"` keeps it tight: a finding is ignored only when it is BOTH
+# in one of these files AND exactly one of these values. A real key pasted into
+# the same test file is still caught, and these strings are not excused
+# anywhere else in the tree. Do NOT widen this to a path-only allowlist.
+
+title = "makobot.com"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Known-fake values set by offline tests"
+condition = "AND"
+paths = [
+  # 2026-12-11 audit round 3o: a made-up CRON_SECRET for a run whose database
+  # never answers, so nothing is ever sent anywhere.
+  '''tests/round-3o\.test\.mts$''',
+]
+# Anchored, so a longer real key that merely starts with one of these does not
+# slip through. The optional NAME= prefix is because some rules capture the
+# whole assignment rather than just the value.
+regexes = [
+  '''^(?:[A-Z_]+=)?test-cron-secret-0123456789$''',
+]
