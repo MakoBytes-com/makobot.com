@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
-import { ensureAppVersionsTable, registerAppVersion } from "@/lib/db";
+import { ensureAppVersionsTable, registerAppVersion, getAppVersionStatus } from "@/lib/db";
 import { refuseUnlessSameOriginJson } from "@/lib/request-guard";
+import { expireSupersededVersionsSafely, changedAnything } from "@/lib/version-expiry";
+import { sendNoticesSoon } from "@/lib/admin-notice";
 
 // One-shot backfill of Builds 88-103 into the kill-switch registry.
 // Idempotent: re-run safely. A version already in the registry keeps the
@@ -38,12 +40,20 @@ export async function POST(req: Request) {
   await ensureAppVersionsTable();
 
   const results: Array<{ version: string; build: number; status: string }> = [];
+  let added = false;
   for (const b of BUILDS) {
     const version = `2.0.0.${b.build}`;
     const message = b.status === "deprecated" ? "Please update — Build 103 is current." : null;
-    const status = await registerAppVersion(version, b.build, { status: b.status, message });
-    results.push({ version, build: b.build, status });
+    const reg = await registerAppVersion(version, b.build, { status: b.status, message });
+    added ||= reg.created;
+    results.push({ version, build: b.build, status: reg.status });
   }
+  // Only when it added a build (a re-run is not a release): builds with two
+  // newer releases expire (lib/version-expiry.ts).
+  const expired = added ? await expireSupersededVersionsSafely("the old-build backfill") : { blocked: [], withdrawn: [] };
+  if (changedAnything(expired)) sendNoticesSoon();
+  // Report each build's status as it is now, after any run of the rule.
+  if (added) for (const r of results) r.status = String((await getAppVersionStatus(r.version))?.status ?? r.status);
 
-  return NextResponse.json({ ok: true, count: results.length, results });
+  return NextResponse.json({ ok: true, count: results.length, results, expired });
 }

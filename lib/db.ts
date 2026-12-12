@@ -1542,19 +1542,21 @@ export async function insertAppVersion(opts: {
  * has, only the build number is refreshed. Status and message are NEVER
  * touched here, so re-running a publish (a retry, or re-registering the same
  * version) can never silently lift a block or deprecation set in Admin.
- * Returns the status the version now has.
+ * Returns the status the version now has, and whether this call added it
+ * (only a NEW build is a release that can expire older ones; a retry is not).
  */
-export async function registerAppVersion(version: string, buildNumber: number, initial: { status?: "ok" | "deprecated" | "blocked"; message?: string | null } = {}) {
+export async function registerAppVersion(version: string, buildNumber: number, initial: { status?: "ok" | "deprecated" | "blocked"; message?: string | null } = {}): Promise<{ status: string; created: boolean }> {
   const sql = getDb();
+  // xmax = 0 only on a row this statement inserted (an upsert's update sets it).
   const [row] = await sql`
     INSERT INTO app_versions (version, build_number, status, message, updated_at)
     VALUES (${version}, ${buildNumber}, ${initial.status ?? "ok"}, ${initial.message ?? null}, NOW())
     ON CONFLICT (version) DO UPDATE SET
       build_number = EXCLUDED.build_number,
       updated_at = NOW()
-    RETURNING status
+    RETURNING status, (xmax = 0) AS created
   `;
-  return String(row?.status ?? "ok");
+  return { status: String(row?.status ?? "ok"), created: row?.created === true };
 }
 
 export async function setAppVersionStatus(

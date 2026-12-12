@@ -7,6 +7,7 @@ import {
   insertAppVersion,
 } from "@/lib/db";
 import { refreshShownBuild } from "@/lib/build";
+import { expireSupersededVersionsSafely, changedAnything } from "@/lib/version-expiry";
 import { badJsonBody, readJsonObject, refuseUnlessSameOriginJson } from "@/lib/request-guard";
 import { actorName, adminNotice, sendNoticesSoon } from "@/lib/admin-notice";
 
@@ -50,9 +51,11 @@ export async function POST(req: NextRequest) {
     if (!(await insertAppVersion({ version, buildNumber, status, message, notice }))) {
       return NextResponse.json({ error: `Version ${version.slice(0, 40)} is already registered; its status was left as it is. Use Mark OK, Deprecate or Block on its row.` }, { status: 409 });
     }
+    // A new release: builds with two newer releases expire (lib/version-expiry.ts).
+    const expired = await expireSupersededVersionsSafely(`build ${buildNumber} was registered by hand`);
     refreshShownBuild();
-    if (notice) sendNoticesSoon();
-    return NextResponse.json({ ok: true });
+    if (notice || changedAnything(expired)) sendNoticesSoon();
+    return NextResponse.json({ ok: true, expired });
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 500 });
   }
