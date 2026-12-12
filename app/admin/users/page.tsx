@@ -4,6 +4,13 @@ import { Avatar } from "../../components";
 import { useCallback, useEffect, useState } from "react";
 import { needsReauth, ReauthButton, REAUTH_MESSAGE } from "../reauth";
 import { outcomeUnknown, unknownOutcomeMessage, readAnswer, answerConfirms, answerError } from "@/lib/admin-outcome";
+import { useInvites, InviteRow, InviteNotices, InviteSections, ago } from "./invitations";
+
+// The ONE people page (2026-12-11, owner: "I don't want two separate pages
+// for users; I just want one"): website accounts (people who signed in on
+// makobot.com) and invited people (who use an invitation key and never sign
+// in here) in one table, each marked with which it is. The invite form, the
+// everyone switch and the builds sit below it. /admin/invites forwards here.
 
 interface User {
   id: number;
@@ -24,6 +31,7 @@ function wantedUserId(): number | null {
 }
 
 export default function AdminUsersPage() {
+  const inv = useInvites();
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -144,18 +152,32 @@ export default function AdminUsersPage() {
     }
   }
 
+  const q = search.toLowerCase();
   const filtered = users.filter(
     (u) =>
-      (u.email ?? "").toLowerCase().includes(search.toLowerCase()) ||
-      (u.name ?? "").toLowerCase().includes(search.toLowerCase())
+      (u.email ?? "").toLowerCase().includes(q) ||
+      (u.name ?? "").toLowerCase().includes(q)
+  );
+  const invites = inv.data?.invites ?? [];
+  const filteredInvites = invites.filter(
+    (i) => (i.email ?? "").toLowerCase().includes(q) || (i.name ?? "").toLowerCase().includes(q) || (i.note ?? "").toLowerCase().includes(q)
   );
 
   return (
     <div>
       <div className="flex items-center justify-between mb-6">
         <h1 className="text-2xl font-bold">Users</h1>
-        <span className="text-sm text-[#5e5e5e]">{users.length} total</span>
+        <span className="text-sm text-[#5e5e5e]" aria-live="polite">
+          {users.length} website account{users.length === 1 ? "" : "s"} · {inv.data ? invites.length : "…"} invited
+          {inv.data && !inv.loadError && <> · updated {ago(new Date(inv.loadedAt).toISOString())}</>}
+        </span>
       </div>
+      <p className="text-sm text-[#5e5e5e] mb-6 max-w-3xl">
+        <strong className="text-[#1d3554]">Website accounts</strong> signed in on makobot.com with Google, GitHub or Microsoft.{" "}
+        <strong className="text-[#1d3554]">Invited</strong> people use the MakoBot app with their invitation key and never sign in here.
+      </p>
+
+      <InviteNotices inv={inv} />
 
       {notice && (
         <div className="mb-6 rounded-lg border border-[#10B981]/40 bg-[#10B981]/10 px-4 py-3 text-sm text-[#333333]">
@@ -167,7 +189,7 @@ export default function AdminUsersPage() {
       <div className="mb-6">
         <input
           type="text"
-          placeholder="Search by name or email..."
+          placeholder="Search by name, email or note..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           className="w-full max-w-md bg-[#f8f9fb] border border-[#dbdbdb] rounded-lg px-4 py-3 text-sm text-[#333333] placeholder-[#666666] focus:outline-none focus:border-[#0061aa]"
@@ -195,11 +217,10 @@ export default function AdminUsersPage() {
                 <tr className="bg-[#ffffff] text-[#5e5e5e] text-xs uppercase tracking-wider">
                   <th className="text-left px-4 py-3 font-medium">User</th>
                   <th className="text-left px-4 py-3 font-medium">Email</th>
-                  <th className="text-center px-4 py-3 font-medium">Keys</th>
-                  <th className="text-center px-4 py-3 font-medium">Downloads</th>
-                  <th className="text-center px-4 py-3 font-medium">Admin</th>
+                  <th className="text-center px-4 py-3 font-medium">Type</th>
+                  <th className="text-left px-4 py-3 font-medium">Activity</th>
                   <th className="text-left px-4 py-3 font-medium">Joined</th>
-                  <th className="text-center px-4 py-3 font-medium">Delete</th>
+                  <th className="text-center px-4 py-3 font-medium">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -213,12 +234,6 @@ export default function AdminUsersPage() {
                     </td>
                     <td className="px-4 py-3 text-[#555555]">{user.email}</td>
                     <td className="px-4 py-3 text-center">
-                      <span className="text-[#0061aa] font-mono">{user.key_count}</span>
-                    </td>
-                    <td className="px-4 py-3 text-center">
-                      <span className="text-[#10B981] font-mono">{user.download_count}</span>
-                    </td>
-                    <td className="px-4 py-3 text-center">
                       {/* Read-only (2026-12-11): admin access comes only from the
                           site owner's Microsoft sign-in, never from this page. */}
                       <span
@@ -226,8 +241,12 @@ export default function AdminUsersPage() {
                           user.is_admin ? "bg-[#0061aa]/20 text-[#0061aa]" : "bg-[#e9e9e9] text-[#555555]"
                         }`}
                       >
-                        {user.is_admin ? "Admin" : "User"}
+                        {user.is_admin ? "Admin" : "Website account"}
                       </span>
+                    </td>
+                    <td className="px-4 py-3 text-xs text-[#3d5273] tabular-nums">
+                      <div>{user.key_count} licence key{user.key_count === 1 ? "" : "s"}</div>
+                      <div>{user.download_count} download{user.download_count === 1 ? "" : "s"}</div>
                     </td>
                     <td className="px-4 py-3 text-[#666666]">
                       {new Date(user.created_at).toLocaleDateString()}
@@ -251,10 +270,20 @@ export default function AdminUsersPage() {
                     </td>
                   </tr>
                 ))}
-                {filtered.length === 0 && (
+                {filteredInvites.map((i) => (
+                  <InviteRow key={`invite-${i.id}`} i={i} inv={inv} />
+                ))}
+                {!inv.data && (
                   <tr>
-                    <td colSpan={7} className="px-4 py-8 text-center text-[#666666]">
-                      {search ? "No users match your search" : "No users yet"}
+                    <td colSpan={6} className="px-4 py-3 text-center text-xs text-[#5f6f86]">
+                      {inv.loadError ? <span className="text-[#a8232b]">Invited people could not be loaded: {inv.loadError}</span> : "Loading invited people…"}
+                    </td>
+                  </tr>
+                )}
+                {filtered.length === 0 && filteredInvites.length === 0 && inv.data && (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-8 text-center text-[#666666]">
+                      {search ? "Nobody matches your search" : "Nobody yet"}
                     </td>
                   </tr>
                 )}
@@ -263,6 +292,8 @@ export default function AdminUsersPage() {
           </div>
         </div>
       )}
+
+      <InviteSections inv={inv} />
 
       {/* Delete confirmation */}
       {confirming && (

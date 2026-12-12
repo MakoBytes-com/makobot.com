@@ -165,10 +165,9 @@ export default function AdminVersionsPage() {
       </p>
       <p className="text-sm text-[#5e5e5e] -mt-3 mb-6 max-w-3xl">
         <strong className="text-[#1d3554]">Builds expire on their own.</strong> Once two newer
-        releases are out (a build added here, or a public build approved on the Invitations
-        page), a build is set to <span className="text-[#DC2626] font-mono">BLOCKED</span> with
-        the message &ldquo;Expired&rdquo;, and an older public build on the Invitations page is
-        withdrawn (never the newest approved one). You get an email each time. Mark OK on an
+        releases are out (a build added here, or a public build approved under Builds for invited
+        people on the Users page), a build is set to <span className="text-[#DC2626] font-mono">BLOCKED</span> with
+        the message &ldquo;Expired&rdquo;, and an older public build there is withdrawn (never the newest approved one). You get an email each time. Mark OK on an
         expired build holds until the next release.
       </p>
 
