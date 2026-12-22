@@ -51,7 +51,7 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # Auth rides the Claude GitHub App (installed org-wide 2026-07-24),
           # so Claude's commits get proper attribution and trigger CI.
-          claude_args: "--model claude-opus-4-8 --max-turns 80"
+          claude_args: "--model opus --max-turns 80"
       # claude-code-action pushes a branch and stops — it has no PR creation of
       # its own, and its docs point at `gh pr create` as a separate step.
       # Without this, every finished fix sat waiting on a human to click a link,

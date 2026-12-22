@@ -10,8 +10,8 @@
 
 import Anthropic from "@anthropic-ai/sdk";
 
-/** Claude Opus 5.5. SUPPORT_MODEL in the env overrides it. */
-export const DEFAULT_MODEL = "claude-opus-5-5";
+/** Claude Opus 5.6. SUPPORT_MODEL in the env overrides it. */
+export const DEFAULT_MODEL = "claude-opus-5-6";
 
 export function currentModel(): string {
   return process.env.SUPPORT_MODEL || DEFAULT_MODEL;
